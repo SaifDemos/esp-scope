@@ -695,7 +695,7 @@ function render(f) {
   pushWater([Float32Array.from(f.spectrum)]);
   paintRows([waterHist[0]], 0);
   autoScale(trace);
-  sonifyUpdateFromSpectrum(trace);
+  if (typeof sonifyUpdateFromSpectrum === 'function') sonifyUpdateFromSpectrum(trace);
   // The Wi-Fi AGC does not back off for strong continuous signals, so say when the ADC clips.
   const clipping = f.clipped > 0.001 ? ' · clipping: lower the gain' : '';
   $('gainStatus').textContent =
@@ -1597,7 +1597,7 @@ function renderSpec(rows) {
   pushWater(newest);
   paintRows(newest, 0);
   autoScale(trace);
-  sonifyUpdateFromSpectrum(trace);
+  if (typeof sonifyUpdateFromSpectrum === 'function') sonifyUpdateFromSpectrum(trace);
   let peak = 0;
   for (let j = 1; j < nb; j++) if (cur[j] > cur[peak]) peak = j;
   const now = performance.now();
