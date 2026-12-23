@@ -8,7 +8,7 @@ test('S31 streaming installation directs users to Soapy and device web controls'
   assert.match(text, /does not connect/);
 });
 test('S31 burst installation still directs users to the serial viewer', () => {
-  assert.equal(applicationGuidance({ target: 'esp32s31' }), 'Open ESP-WebSDR and connect to the device.');
+  assert.equal(applicationGuidance({ target: 'esp32s31' }), 'Open ESP Scope and connect to the device.');
 });
 
 test('streaming recovery UART uses its validated flashing speed', () => {

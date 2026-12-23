@@ -1,10 +1,10 @@
 :root {
   color-scheme: dark;
-  --bg: #11191e;
-  --panel: #293135;
-  --line: #394348;
+  --bg: #080b12;
+  --panel: #161e2e;
+  --line: #27324a;
   --muted: #a1adb2;
-  --accent: #37c964;
+  --accent: #38bdf8;
 }
 * {
   box-sizing: border-box;
@@ -58,12 +58,12 @@ h1 {
 #light {
   width: 8px;
   height: 8px;
-  background: #718096;
+  background: #5b6785;
   border-radius: 50%;
 }
 #light.on {
   background: var(--accent);
-  box-shadow: 0 0 12px #37c96470;
+  box-shadow: 0 0 12px #38bdf870;
 }
 button,
 input,
@@ -73,7 +73,7 @@ select {
 button {
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: #293135;
+  background: #161e2e;
   color: #dee2e6;
   padding: 9px 14px;
   cursor: pointer;
@@ -87,7 +87,7 @@ button:disabled {
 }
 #connect {
   background: var(--accent);
-  color: #11191e;
+  color: #080b12;
   border: 0;
   font-weight: 650;
 }
@@ -97,7 +97,7 @@ button:disabled {
   white-space: nowrap;
 }
 #settingsToggle[aria-expanded='true'] {
-  border-color: #4f7a62;
+  border-color: #2f6f93;
 }
 main {
   display: grid;
@@ -138,7 +138,7 @@ select {
   min-width: 0;
   font-size: 16px;
   width: 100%;
-  background: #11191e;
+  background: #080b12;
   color: #dee2e6;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -327,7 +327,7 @@ a {
   min-width: 0;
 }
 .chart {
-  background: #182126;
+  background: #0c111c;
   border: 1px solid var(--line);
   border-radius: 9px;
   overflow: hidden;
@@ -341,7 +341,7 @@ a {
   font-size: 14px;
   letter-spacing: 0;
   color: #aab6bb;
-  border-bottom: 1px solid #293135;
+  border-bottom: 1px solid #161e2e;
 }
 .charthead small {
   font-size: 14px;
@@ -374,10 +374,10 @@ canvas {
     sans-serif;
   padding: 8px 12px;
   color: var(--muted);
-  border-top: 1px solid #293135;
+  border-top: 1px solid #161e2e;
 }
 .waterfall {
-  background: #11191e;
+  background: #080b12;
 }
 #empty {
   position: absolute;
@@ -388,14 +388,14 @@ canvas {
   justify-content: center;
   text-align: center;
   padding: 20px;
-  background: radial-gradient(ellipse, #293b3288, transparent);
+  background: radial-gradient(ellipse, #1b2c4488, transparent);
 }
 #empty[hidden] {
   display: none;
 }
 .empty-icon {
   font-size: 48px;
-  color: #37c964;
+  color: #38bdf8;
 }
 h2 {
   font-size: 20px;
@@ -526,23 +526,23 @@ input[type='file'] {
   aside {
     max-height: calc(100vh - 90px);
     overflow-y: auto;
-    scrollbar-color: #394348 #11191e;
+    scrollbar-color: #27324a #080b12;
   }
   .display {
     align-self: start;
   }
 }
 
-/* ESPARGOS site palette; the transparent logo sits on its dark body color. */
+/* Header: the logo sits on the page background. */
 .brand-logo {
   display: block;
   width: 175px;
   height: 35px;
   object-fit: contain;
-  background: #11191e;
+  background: #080b12;
 }
 header {
-  background: #11191e;
+  background: #080b12;
 }
 .brand h1 {
   font-size: 18px;
@@ -744,7 +744,7 @@ input.offband {
   height: 4px;
   margin-left: -28px;
   border-radius: 2px;
-  background: #394348;
+  background: #27324a;
 }
 #splitter:hover::after,
 #splitter.drag::after {
@@ -767,9 +767,9 @@ input.offband {
 }
 .capture-mode[aria-pressed='true'] {
   border-color: var(--accent);
-  background: #183b29;
+  background: #10324a;
   box-shadow: inset 4px 0 var(--accent);
-  color: #e5ffed;
+  color: #e6f6ff;
 }
 .capture-mode:focus-visible {
   outline: 2px solid var(--accent);
@@ -800,13 +800,13 @@ input.offband {
   min-width: 36px;
   padding: 9px 10px;
   border: 0;
-  border-left: 1px solid #11191e40;
+  border-left: 1px solid #080b1240;
   border-radius: 0 7px 7px 0;
   background: var(--accent);
-  color: #11191e;
+  color: #080b12;
 }
 #choosePort:hover:not(:disabled) {
-  background: #65d889;
+  background: #7dd3fc;
 }
 .connect-buttons button:focus-visible {
   outline: 2px solid #dee2e6;
@@ -847,7 +847,7 @@ input.offband {
 #connectMenu button:hover:not(:disabled),
 #connectMenu a:hover,
 #connectMenu :focus-visible {
-  background: #394348;
+  background: #27324a;
 }
 
 .chip-identity {
@@ -918,8 +918,8 @@ input.offband {
 .gain-modes button[aria-pressed='true'] {
   z-index: 1;
   border-color: var(--accent);
-  background: #183b29;
-  color: #e5ffed;
+  background: #10324a;
+  color: #e6f6ff;
 }
 .gain-modes button:focus-visible {
   z-index: 2;
@@ -1036,4 +1036,11 @@ input.offband {
 .banner-close:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 1px;
+}
+
+input[type='text'] {
+  background: #080b12;
+  color: #dee2e6;
+  border: 1px solid #27324a;
+  border-radius: 6px;
 }

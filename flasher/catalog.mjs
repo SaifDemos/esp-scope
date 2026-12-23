@@ -87,8 +87,8 @@ export function firmwareDate(variant) {
 // the S31 has both a serial viewer profile and a Soapy streaming profile.
 export function applicationGuidance(variant) {
   return variant?.application === 'soapysdr'
-    ? 'Use SoapyESPSDR over Ethernet or native high-speed USB. Open the device IP address in a browser for receiver controls. This profile does not connect to the ESP-WebSDR serial viewer.'
-    : 'Open ESP-WebSDR and connect to the device.';
+    ? 'Use SoapyESPSDR over Ethernet or native high-speed USB. Open the device IP address in a browser for receiver controls. This profile does not connect to the ESP Scope serial viewer.'
+    : 'Open ESP Scope and connect to the device.';
 }
 
 export function flashingBaudRate(variant) {

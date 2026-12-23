@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>ESP-WebSDR · USB receiver</title>
+    <title>ESP Scope · USB receiver</title>
     <link rel="icon" type="image/png" sizes="194x194" href="favicon-194x194.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png" />
@@ -18,12 +18,10 @@
   <body>
     <header>
       <div class="brand">
-        <a href="https://espargos.net/" aria-label="ESPARGOS website"
-          ><img class="brand-logo" src="espargos-logo.svg" alt="ESPARGOS" width="175" height="35"
-        /></a>
+        <img class="brand-logo" src="logo.svg" alt="ESP Scope" width="175" height="35" />
         <div>
-          <h1>ESP-WebSDR</h1>
-          <span>Raw IQ Capture with Espressif's ESP32 Chips</span>
+          <h1>ESP Scope</h1>
+          <span>ESP32 spectrum viewer and LTE cell scanner</span>
         </div>
       </div>
       <div class="connection">
@@ -217,8 +215,8 @@
           ><div class="slider-row"><input id="range" type="range" min="20" max="120" value="80" /><input id="rangeNum" type="number" min="20" max="120" step="1" value="80" aria-label="Range dB" /></div></label
         ><label
           >Waterfall theme<select id="waterfallTheme">
-            <option value="classic" selected>Classic</option>
-            <option value="websdr">WebSDR (dark)</option>
+            <option value="classic">Classic (blue to green)</option>
+            <option value="websdr" selected>Dark purple</option>
           </select></label
         ><label
           >Trace averaging<select id="average">
@@ -368,7 +366,7 @@
               justify-content: space-between;
               gap: 4px 18px;
               padding: 7px 12px 9px;
-              border-top: 1px solid #293135;
+              border-top: 1px solid #161e2e;
               font:
                 12.5px/1.45 Consolas,
                 ui-monospace,
@@ -393,7 +391,7 @@
           <div><b id="peak">—</b> peak MHz</div>
           <div id="crc">CRC —</div>
           <nav class="source-links" aria-label="Source code on GitHub">
-            <span>Source on GitHub</span
+            <span>Based on ESP-WebSDR by ESPARGOS · GPL-3.0</span
             ><a
               href="https://github.com/ESPARGOS/esp-sdr"
               target="_blank"
@@ -401,11 +399,11 @@
               aria-label="esp-sdr firmware source on GitHub"
               >esp-sdr ↗</a
             ><a
-              href="https://github.com/ESPARGOS/esp-web-sdr"
+              href="https://github.com/SaifDemos/esp-web-sdr"
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="esp-web-sdr web interface source on GitHub"
-              >esp-web-sdr ↗</a
+              aria-label="ESP Scope source on GitHub"
+              >source ↗</a
             >
           </nav>
         </footer>

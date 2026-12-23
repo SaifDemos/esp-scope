@@ -1,72 +1,41 @@
-# ESP-WebSDR
+# ESP Scope
 
-## Changes in this fork
+A browser spectrum viewer and LTE cell scanner for ESP32 boards. Receive only.
 
-- **LTE cell scan (receive only):** finds FDD and TDD cells and decodes the cell ID, bandwidth, antenna ports and frame number from the MIB
+ESP Scope is a modified version of
+[ESP-WebSDR](https://github.com/ESPARGOS/esp-web-sdr) by ESPARGOS
+(Florian Euchner, Zoltan Doczi and contributors), changed in December 2026.
+It is an independent project, not affiliated with or endorsed by ESPARGOS.
+
+## What is added
+
+- **LTE cell scan:** finds FDD and TDD cells and decodes the cell ID, bandwidth,
+  antenna ports and frame number from the MIB
 - **Panorama sweep** across ranges wider than one capture
-- **Frequency memories**, waterfall themes, spectrum sonification and a hideable settings panel
+- **Frequency memories**, waterfall themes, spectrum sonification and a hideable
+  settings panel
 - **Fix** for adapters that run at 1 Mbaud, such as the original CP2102
+- A new dark look
 
-Tested on a classic ESP32 (38-pin, CP2102). With that adapter, the ESP-SDR
-firmware also has to be built for a 1 Mbaud UART rate.
+Tested on a classic ESP32 (38-pin, CP2102). With that adapter, the
+[ESP-SDR firmware](https://github.com/ESPARGOS/esp-sdr) also has to be built for
+a 1 Mbaud UART rate.
 
-Cell scan notes: it captures short separate bursts, so a scan takes minutes,
-especially on TDD. Built with help from AI tools.
+The cell scan records short separate bursts, so it takes minutes, especially on
+TDD. Parts of this code are AI-generated.
 
-### Try it yourself: [Project overview](https://espargos.net/espsdr/) · [Browser SDR viewer](https://espargos.net/espsdr/app/) · [Browser firmware installer](https://espargos.net/espsdr/app/flash.html)
+## Run it
 
-<img src="docs/espargos-logo.png" width="40%" align="right" alt="ESPARGOS logo">
+You need a browser with WebSerial or WebUSB (Chrome, Edge, Brave with serial
+enabled, or Firefox 151+) and a board with the ESP-SDR firmware.
 
-Browser spectrum viewer and firmware installer for ESP32 chips, with live
-FFT spectra, waterfalls, tuning, gain and bandwidth controls.
+```sh
+git clone https://github.com/SaifDemos/esp-web-sdr
+cd esp-web-sdr
+python -m http.server 8000 --bind 127.0.0.1
+```
 
-With the help of LLMs, we discovered an undocumented feature in Espressif's
-ESP32 chips that bypasses the fixed-function modems to capture raw IQ baseband
-samples. ESP-WebSDR pairs with the [ESP-SDR firmware](https://github.com/ESPARGOS/esp-sdr)
-to display these samples as a live spectrum and waterfall in your browser,
-turning supported ESP32 boards into low-cost software-defined radio receivers.
-
-![ESP-WebSDR spectrum and waterfall](docs/spectrum-demo.jpg)
-
-Parts of this code are AI-generated. We put a lot of manual effort into
-[pyespargos](https://github.com/ESPARGOS/pyespargos) and the ESPARGOS One
-firmware, but haven't reviewed every line of ESP-WebSDR by hand.
-
-## Get started
-
-You need a browser with WebSerial or WebUSB: Chrome, Edge or
-[Firefox 151+](https://hacks.mozilla.org/2026/05/web-serial-support-in-firefox/)
-on the desktop, or Chrome on Android.
-
-1. Connect the board with a USB data cable and close any serial monitor that
-   has its port open.
-2. Install the firmware with the [firmware installer](https://espargos.net/espsdr/app/flash.html).
-3. Open the [viewer](https://espargos.net/espsdr/app/), click **Connect ESP-SDR**
-   and pick the port. Reception starts right away.
-
-The desktop uses WebSerial, which works with both native USB ports and
-USB-to-UART bridges. Both APIs need HTTPS or localhost.
-
-The installer also has the **ESP32-S31 Ethernet/USB firmware for
-[SoapyESPSDR](https://github.com/ESPARGOS/SoapyESPSDR)**. That firmware streams
-continuously to desktop SDR applications and has its own web page at the
-board's DHCP address; it does not work with this viewer.
-
-## Android
-
-ESP-WebSDR runs in **Chrome on Android** without an app, using WebUSB.
-
-1. Connect the board's **native USB connector** to the phone, through a USB
-   OTG adapter if needed. WebUSB can't use USB-to-UART bridges (CP210x, CH340,
-   FT232), so boards without native USB (ESP32, C2) don't work on Android.
-2. Install the firmware with the [installer](https://espargos.net/espsdr/app/flash.html):
-   tap **Connect via WebUSB** and grant access. If it can't enter the
-   bootloader, hold BOOT, tap RESET, release BOOT and try again.
-3. Open the [viewer](https://espargos.net/espsdr/app/) and tap
-   **Connect ESP-SDR**. If flashing changed the board's USB identity, select it
-   again.
-
-<img src="docs/android-chrome-screenshot.jpeg" width="320" alt="ESP-WebSDR in Chrome on Android, showing a live 2.4 GHz power spectrum and waterfall">
+Open http://localhost:8000 and click **Connect ESP-SDR**.
 
 ## Troubleshooting
 
@@ -85,7 +54,7 @@ sudo usermod -aG dialout "$USER"
 
 For native Espressif USB ports, a udev rule also works:
 `SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", TAG+="uaccess"` in
-`/etc/udev/rules.d/70-esp-web-sdr.rules`, then `sudo udevadm control --reload-rules`
+`/etc/udev/rules.d/70-esp-scope.rules`, then `sudo udevadm control --reload-rules`
 and reconnect the board.
 
 **"The device has been lost" right after connecting (Linux):** a program that
@@ -114,29 +83,7 @@ the installer checks this before writing.
 **Selecting the device again:** after a firmware change that changes the
 board's USB identity, pick it again in the viewer.
 
-## Contributors
-
-<table>
-  <tr>
-    <td align="center">
-      <a href="https://github.com/Jeija">
-        <img src="https://github.com/Jeija.png?size=160" width="80" height="80" alt="Florian Euchner"><br>
-        <b>Florian Euchner</b>
-      </a>
-    </td>
-    <td align="center">
-      <a href="https://github.com/zodoczi">
-        <img src="https://github.com/zodoczi.png?size=160" width="80" height="80" alt="Zoltan Doczi"><br>
-        <b>Zoltan Doczi</b>
-      </a>
-    </td>
-  </tr>
-</table>
-
 ## License
 
-ESP-WebSDR is licensed under the GNU General Public License, version 3 or
-later (`GPL-3.0-or-later`); see [LICENSE](LICENSE). Bundled third-party code
-keeps its own license: see `flasher/vendor/` and, for the font, `fonts.css`.
-The [ESP-SDR firmware](https://github.com/ESPARGOS/esp-sdr) is licensed
-separately.
+GPL-3.0-or-later, the same as ESP-WebSDR; see [LICENSE](LICENSE). Bundled
+third-party code keeps its own license: see `flasher/vendor/` and `fonts.css`.

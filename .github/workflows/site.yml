@@ -24,7 +24,7 @@ jobs:
             flash.html
             *.js
             *.css
-            espargos-logo.svg
+            logo.svg
             favicon-*.png
             flasher/
             firmware/

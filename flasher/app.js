@@ -101,7 +101,7 @@ function buttons() {
   $('s3-bridge-hint').hidden = variant?.target !== 'esp32s3';
   const soapy = variant?.application === 'soapysdr';
   $('open-application').href = soapy ? 'https://github.com/ESPARGOS/SoapyESPSDR' : 'index.html';
-  $('open-application').textContent = soapy ? 'Set up SoapyESPSDR ↗' : 'Open ESP-WebSDR ↗';
+  $('open-application').textContent = soapy ? 'Set up SoapyESPSDR ↗' : 'Open ESP Scope ↗';
   const supported = SerialConnection.supported() && isSecureContext;
   $('connect').disabled = !firmware || busy || !!transport || !supported;
   $('revision').disabled = !firmware || busy || (!loader && !lastPort);

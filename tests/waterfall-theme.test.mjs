@@ -21,7 +21,7 @@ function loadFns() {
 test('classic waterfall theme keeps the original LUT stops and background', () => {
   const c = loadFns();
   const p = c.waterfallPalette('classic');
-  assert.equal(p.background, '#11191e');
+  assert.equal(p.background, '#080b12');
   assert.equal(p.lut.length, 256);
   assert.equal(p.lut32.length, 256);
   assert.deepEqual(Array.from(p.lut[0]), [3, 8, 23]);
@@ -52,5 +52,5 @@ test('WebSDR theme is dark with purple/pink/yellow-white progression', () => {
 test('waterfallPalette falls back to classic for unknown names', () => {
   const c = loadFns();
   assert.equal(c.waterfallPalette('nope').name, 'classic');
-  assert.equal(c.waterfallPalette('nope').background, '#11191e');
+  assert.equal(c.waterfallPalette('nope').background, '#080b12');
 });

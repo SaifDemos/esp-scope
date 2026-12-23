@@ -12,7 +12,7 @@ function saveUiPrefs(patch) {
   try { localStorage.setItem(UI_KEY, JSON.stringify({ ...loadUiPrefs(), ...patch })); } catch (e) {}
 }
 const uiPrefs = loadUiPrefs();
-let waterfallThemeName = uiPrefs.waterfallTheme === 'websdr' ? 'websdr' : 'classic';
+let waterfallThemeName = uiPrefs.waterfallTheme === 'classic' ? 'classic' : 'websdr';
 let settingsOpen = uiPrefs.settingsOpen !== false;
 
 function typingTarget(el) {
@@ -43,7 +43,7 @@ function makeLut32(palette) {
 const WATERFALL_THEMES = {
   classic: {
     label: 'Classic',
-    background: '#11191e',
+    background: '#080b12',
     stops: [[3,8,23],[18,31,81],[38,63,153],[30,139,181],[66,213,174],[217,237,103],[255,162,61],[255,244,228]],
   },
   websdr: {
@@ -660,12 +660,12 @@ function drawAxis(c) {
     el.height = H;
   }
   const g = el.getContext('2d');
-  g.fillStyle = '#182126';
+  g.fillStyle = '#0c111c';
   g.fillRect(0, 0, W, H);
   if (!c || !c.rate) return;
   const t = axisTicks(c, W),
     dec = Math.max(0, Math.ceil(-Math.log10(t.step / 1e6) - 1e-9));
-  g.strokeStyle = '#5b686e';
+  g.strokeStyle = '#4b5878';
   g.lineWidth = d;
   g.beginPath();
   for (const f of t.minors) {
@@ -703,7 +703,7 @@ function drawAxis(c) {
   };
   mark(c.frequency, '#e0a040');
   if (!(typeof pano !== 'undefined' && pano.active) && tuneFrequency !== c.frequency)
-    mark(tuneFrequency, '#37c964');
+    mark(tuneFrequency, '#38bdf8');
 }
 // ---- 0 Hz handling / offset LO ---------------------------------------------
 try {
@@ -851,7 +851,7 @@ function drawPanoTrace(values, floor, range) {
     if (started) sc.lineTo(x, y);
     else { sc.moveTo(x, y); started = true; }
   }
-  sc.strokeStyle = '#37c964';
+  sc.strokeStyle = '#38bdf8';
   sc.lineWidth = 1.2 * d;
   sc.stroke();
 }
@@ -861,7 +861,7 @@ function draw() {
     d = Math.min(devicePixelRatio || 1, 2),
     floor = Number($('floor').value),
     range = Number($('range').value);
-  sc.fillStyle = '#182126';
+  sc.fillStyle = '#0c111c';
   sc.fillRect(0, 0, w, h);
   sc.lineWidth = d;
   sc.font = `${14 * d}px Carlito,sans-serif`;
@@ -874,14 +874,14 @@ function draw() {
     return;
   }
   if ($('hold').checked) drawTrace(maximum, '#e6b969', false, floor, range);
-  drawTrace(trace, '#37c964', true, floor, range);
+  drawTrace(trace, '#38bdf8', true, floor, range);
   refreshReadout();
 }
 // Horizontal lines with dB labels.
 function drawLevelGrid(w, h, d, floor, range) {
   for (let i = 0; i <= 4; i++) {
     const y = (i * h) / 4;
-    sc.strokeStyle = '#344047';
+    sc.strokeStyle = '#222c42';
     sc.beginPath();
     sc.moveTo(0, y);
     sc.lineTo(w, y);
@@ -895,8 +895,8 @@ function drawFrequencyGrid(w, h, d, override) {
   const c = override || (latest ? { frequency: latest.frequency, rate: latest.rate } : config()),
     t = axisTicks(c, w);
   for (const [ticks, color] of [
-    [t.minors, '#202a2f'],
-    [t.major, '#33424a'],
+    [t.minors, '#131a29'],
+    [t.major, '#222c42'],
   ]) {
     sc.strokeStyle = color;
     sc.beginPath();
@@ -911,7 +911,7 @@ function drawFrequencyGrid(w, h, d, override) {
     const x = t.x(tuneFrequency * 1e6);
     sc.save();
     sc.setLineDash([4 * d, 4 * d]);
-    sc.strokeStyle = '#37c96490';
+    sc.strokeStyle = '#38bdf890';
     sc.beginPath();
     sc.moveTo(x, 0);
     sc.lineTo(x, h);
@@ -946,8 +946,8 @@ function drawTrace(values, color, fill, floor, range) {
     sc.lineTo(0, h);
     sc.closePath();
     const g = sc.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#37c96445');
-    g.addColorStop(1, '#37c96403');
+    g.addColorStop(0, '#38bdf845');
+    g.addColorStop(1, '#38bdf803');
     sc.fillStyle = g;
     sc.fill();
   }
