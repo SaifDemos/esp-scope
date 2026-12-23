@@ -1127,8 +1127,9 @@ async function changeGpio(pin, value) {
     // issuing a text command. Keep the acknowledged selection until success.
     await loopDone;
     if (!connected || radio.failed) throw radio.failed || Error('Disconnected');
+    // GPIO writes do not change the receiver configuration, so keep the
+    // waterfall, max hold and trace averaging intact across the brief pause.
     await radio.setGpio(pin, value);
-    clear();
     error('');
     succeeded = true;
   } catch (e) {

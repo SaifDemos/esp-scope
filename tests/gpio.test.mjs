@@ -141,6 +141,9 @@ function uiFixture() {
     paused: false,
     connectionBusy: false,
     loopDone: Promise.resolve(),
+    trace: [1],
+    maximum: [1],
+    waterHist: [[1]],
     clear: () => events.push('clear'),
     error: (e) => {
       if (e) events.push('error');
@@ -209,7 +212,10 @@ test('GPIO UI waits for capture to drain, preserves selection until acknowledged
   await write;
   assert.equal(buttons[2].attributes['aria-pressed'], 'true');
   assert.equal(c.paused, false);
-  assert.deepEqual(events, ['write', 'clear', 'resume']);
+  assert.deepEqual(events, ['write', 'resume']);
+  assert.deepEqual(c.trace, [1]);
+  assert.deepEqual(c.maximum, [1]);
+  assert.deepEqual(c.waterHist, [[1]]);
 });
 test('GPIO failures keep the acknowledged selection and preserve paused state', async () => {
   const { c, get, events, radio } = uiFixture();
