@@ -1,5 +1,18 @@
 # ESP-WebSDR
 
+## Changes in this fork
+
+- **LTE cell scan (receive only):** finds FDD and TDD cells and decodes the cell ID, bandwidth, antenna ports and frame number from the MIB
+- **Panorama sweep** across ranges wider than one capture
+- **Frequency memories**, waterfall themes, spectrum sonification and a hideable settings panel
+- **Fix** for adapters that run at 1 Mbaud, such as the original CP2102
+
+Tested on a classic ESP32 (38-pin, CP2102). With that adapter, the ESP-SDR
+firmware also has to be built for a 1 Mbaud UART rate.
+
+Cell scan notes: it captures short separate bursts, so a scan takes minutes,
+especially on TDD. Built with help from AI tools.
+
 ### Try it yourself: [Project overview](https://espargos.net/espsdr/) · [Browser SDR viewer](https://espargos.net/espsdr/app/) · [Browser firmware installer](https://espargos.net/espsdr/app/flash.html)
 
 <img src="docs/espargos-logo.png" width="40%" align="right" alt="ESPARGOS logo">
