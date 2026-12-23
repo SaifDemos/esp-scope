@@ -133,6 +133,21 @@ function panoramaDisplayRange(start, stop) {
   const lo = Number(start), hi = Number(stop);
   return { frequency: (lo + hi) / 2, rate: (hi - lo) * 1e6 };
 }
+// Expand stitched sweep history (newest first) into waterfall pixel rows of
+// `rowHeight` each, clipped to the panel height. null entries stay null so the
+// painter draws a visible gap; remaining space is filled with the background.
+function expandPanoRows(history, height, rowHeight) {
+  const H = Math.max(0, Math.floor(Number(height) || 0)),
+    rh = Math.max(1, Math.floor(Number(rowHeight) || 1));
+  const out = [];
+  if (!(H > 0) || !Array.isArray(history)) return out;
+  for (let i = 0; i < history.length && out.length < H; i++) {
+    const entry = history[i],
+      row = entry && typeof entry === 'object' && 'spectrum' in entry ? entry.spectrum : entry;
+    for (let k = 0; k < rh && out.length < H; k++) out.push(row || null);
+  }
+  return out;
+}
 
 const sonify = {
   ctx: null,
@@ -310,11 +325,19 @@ const pano = {
   bins: 2048,
   centers: [],
   captures: [],
-  rows: [],
+  history: [],
+  current: null,
   spectrum: null,
   coverage: null,
   elapsedMs: 0,
+  lastSweepMs: 0,
+  totalElapsedMs: 0,
+  sweepCount: 0,
   gaps: 0,
+  repeat: uiPrefs.sweepRepeat === true,
+  rowHeight: Number.isFinite(Number(uiPrefs.sweepRowHeight))
+    ? clamp(Math.round(Number(uiPrefs.sweepRowHeight)), 1, 20)
+    : 6,
   snapshots: 1,
   combine: 'avg',
   settleMs: 150,
@@ -450,7 +473,10 @@ function redrawWater() {
   wc.fillStyle = activePalette.background;
   wc.fillRect(0, 0, water.width, water.height);
   if (typeof pano !== 'undefined' && pano.active) {
-    paintPanoRows(pano.rows.slice(0, water.height), 0);
+    const rows = expandPanoRows(pano.history, water.height, pano.rowHeight);
+    // Thin preview of the sweep in progress at the top, above committed history.
+    if (pano.current) rows.unshift(pano.current);
+    paintPanoRows(rows.slice(0, water.height), 0);
     return;
   }
   paintRows(waterHist.slice(0, water.height), 0);
@@ -1986,7 +2012,7 @@ function panoRender(stitched, step, total) {
   redrawWater();
   const done = step + 1;
   panoStatus(
-    `Sweep ${done}/${total} · ${pano.centers[step]} MHz · ${(pano.elapsedMs / 1000).toFixed(1)} s` +
+    `Sweep ${pano.sweepCount}${pano.repeat ? ' (repeat)' : ''} · ${done}/${total} · ${pano.centers[step]} MHz · ${(pano.elapsedMs / 1000).toFixed(1)} s` +
       (pano.gaps ? ` · ${pano.gaps} gap${pano.gaps === 1 ? '' : 's'}` : ''),
   );
   $('cursor').textContent = `${pano.start.toFixed(3)} – ${pano.stop.toFixed(3)} MHz · click a signal to return`;
@@ -2002,6 +2028,8 @@ function exitPanorama(freq) {
   pano.active = false;
   pano.running = false;
   pano.cancel = true;
+  pano.current = null;
+  pano.history = [];
   if (saved) {
     tuneFrequency = saved.tuneFrequency;
     view = saved.view;
@@ -2045,82 +2073,145 @@ async function runPanorama() {
   pano.bins = Number($('fft').value) || 2048;
   pano.centers = centers;
   pano.captures = [];
-  pano.rows = [];
+  pano.history = [];
+  pano.current = null;
   pano.spectrum = null;
   pano.coverage = null;
   pano.elapsedMs = 0;
+  pano.lastSweepMs = 0;
+  pano.totalElapsedMs = 0;
+  pano.sweepCount = 0;
   pano.gaps = 0;
-  const t0 = performance.now();
   let lastSeq = radio.sequence;
+  let aborted = false;
   error('');
   state();
-  panoStatus(`Sweep 0/${centers.length} · starting…`);
-  for (let idx = 0; idx < centers.length && !pano.cancel; idx++) {
-    const center = centers[idx];
-    const c = { ...config(), frequency: center };
-    let fresh = null;
-    try {
-      if (!connected || radio.failed) throw radio.failed || Error('Disconnected');
-      // Retune first and let the synthesizer/front end settle before capturing.
-      await radio.run(() => radio.tune(center, c.bandwidth || 0));
-      await new Promise((r) => setTimeout(r, 150));
-      const f = await (await api('frame', c)).json();
-      // Discard stale frames: must be a new capture at the requested center/settings.
-      if (
-        f &&
-        f.frequency === center &&
-        f.rate === c.rate &&
-        f.fft === c.fft &&
-        f.sequence > lastSeq &&
-        f.crc_ok !== false
-      ) {
-        fresh = f;
-        lastSeq = f.sequence;
+  const allStart = performance.now();
+  do {
+    pano.sweepCount++;
+    pano.captures = [];
+    pano.gaps = 0;
+    const t0 = performance.now();
+    let stitched = null;
+    panoStatus(`Sweep ${pano.sweepCount}${pano.repeat ? ' (repeat)' : ''} 0/${centers.length} · starting…`);
+    for (let idx = 0; idx < centers.length && !pano.cancel; idx++) {
+      const center = centers[idx];
+      const c = { ...config(), frequency: center };
+      let fresh = null;
+      try {
+        if (!connected || radio.failed) throw radio.failed || Error('Disconnected');
+        // Retune first and let the synthesizer/front end settle before capturing.
+        await radio.run(() => radio.tune(center, c.bandwidth || 0));
+        await new Promise((r) => setTimeout(r, pano.settleMs));
+        const f = await (await api('frame', c)).json();
+        // Discard stale frames: must be a new capture at the requested center/settings.
+        if (
+          f &&
+          f.frequency === center &&
+          f.rate === c.rate &&
+          f.fft === c.fft &&
+          f.sequence > lastSeq &&
+          f.crc_ok !== false
+        ) {
+          fresh = f;
+          lastSeq = f.sequence;
+        }
+      } catch (e) {
+        if (radio.failed) {
+          connected = false;
+          await radio.run(() => radio.close()).catch(() => {});
+          pano.running = false;
+          aborted = true;
+          error(e, true);
+          panoStatus(`Sweep aborted: ${e?.message || e}`);
+          state();
+          return;
+        }
+        // A failed tune or missing fresh capture becomes a visible gap, never old data.
       }
-    } catch (e) {
-      if (radio.failed) {
-        connected = false;
-        await radio.run(() => radio.close()).catch(() => {});
-        pano.running = false;
-        error(e, true);
-        panoStatus(`Sweep aborted: ${e?.message || e}`);
-        state();
-        return;
-      }
-      // A failed tune or missing fresh capture becomes a visible gap, never old data.
+      const cap = {
+        centerMHz: center,
+        rate: c.rate,
+        spectrum: fresh ? Float32Array.from(fresh.spectrum) : null,
+        fresh: !!fresh,
+      };
+      pano.captures.push(cap);
+      stitched = stitchPanorama(pano.captures, start, stop, pano.bins);
+      pano.current = stitched.spectrum;
+      pano.spectrum = stitched.spectrum;
+      pano.coverage = stitched.coverage;
+      if (!fresh) pano.gaps++;
+      pano.elapsedMs = performance.now() - t0;
+      panoRender(stitched, idx, centers.length);
+      await new Promise((r) => setTimeout(r, 0));
     }
-    const cap = {
-      centerMHz: center,
-      rate: c.rate,
-      spectrum: fresh ? Float32Array.from(fresh.spectrum) : null,
-      fresh: !!fresh,
-    };
-    pano.captures.push(cap);
-    const stitched = stitchPanorama(pano.captures, start, stop, pano.bins);
-    pano.spectrum = stitched.spectrum;
-    pano.coverage = stitched.coverage;
-    if (!fresh) pano.gaps++;
-    pano.rows.unshift(fresh ? Float32Array.from(stitched.spectrum) : null);
-    if (pano.rows.length > water.height) pano.rows.length = water.height;
     pano.elapsedMs = performance.now() - t0;
-    panoRender(stitched, idx, centers.length);
-    await new Promise((r) => setTimeout(r, 0));
-  }
-  pano.elapsedMs = performance.now() - t0;
+    if (!pano.cancel && stitched) {
+      // One stitched waterfall row block per completed sweep; Repeat adds more.
+      pano.history.unshift({ spectrum: stitched.spectrum, coverage: stitched.coverage });
+      const maxHistory = Math.ceil(water.height / pano.rowHeight) + 1;
+      if (pano.history.length > maxHistory) pano.history.length = maxHistory;
+      pano.current = null;
+      pano.lastSweepMs = pano.elapsedMs;
+      pano.totalElapsedMs = performance.now() - allStart;
+      labels();
+      draw();
+      redrawWater();
+      panoStatus(
+        `Sweep ${pano.sweepCount}${pano.repeat ? ' (repeat)' : ''}: ${start}–${stop} MHz · ${centers.length} steps · ${(pano.lastSweepMs / 1000).toFixed(1)} s` +
+          (pano.gaps ? ` · ${pano.gaps} gap${pano.gaps === 1 ? '' : 's'}` : '') +
+          (pano.repeat ? ` · total ${(pano.totalElapsedMs / 1000).toFixed(1)} s` : ''),
+      );
+    } else {
+      panoStatus(`Stopped: ${start}–${stop} MHz · ${pano.captures.length}/${centers.length} steps · ${(pano.elapsedMs / 1000).toFixed(1)} s`);
+    }
+    if (!pano.repeat || pano.cancel || !connected || radio.failed) break;
+    await new Promise((r) => setTimeout(r, 30));
+  } while (!pano.cancel && connected && !radio.failed);
+  const stopped = pano.cancel;
   pano.running = false;
-  const steps = pano.captures.length;
-  const seconds = (pano.elapsedMs / 1000).toFixed(1);
-  panoStatus(
-    `${pano.cancel ? 'Stopped' : 'Done'}: ${start}–${stop} MHz · ${steps}/${centers.length} steps · ${seconds} s` +
-      (pano.gaps ? ` · ${pano.gaps} gap${pano.gaps === 1 ? '' : 's'}` : ''),
-  );
+  pano.cancel = false;
+  if (stopped && !aborted)
+    panoStatus(
+      `Stopped: ${start}–${stop} MHz · ${pano.sweepCount} sweep${pano.sweepCount === 1 ? '' : 's'} · ${((performance.now() - allStart) / 1000).toFixed(1)} s` +
+        (pano.history.length ? ` · ${pano.history.length} waterfall row block${pano.history.length === 1 ? '' : 's'}` : ''),
+    );
   state();
 }
+function syncSweepUi() {
+  const rep = $('sweepRepeat');
+  if (rep) rep.checked = pano.repeat;
+  const r = $('sweepRowHeight'), n = $('sweepRowHeightNum'), o = $('sweepRowHeightValue');
+  if (r) r.value = String(pano.rowHeight);
+  if (n) n.value = String(pano.rowHeight);
+  if (o) o.textContent = `${pano.rowHeight} px`;
+}
+function setSweepRowHeight(v) {
+  const h = clamp(Math.round(Number(v)), 1, 20);
+  if (!Number.isFinite(h)) return;
+  pano.rowHeight = h;
+  saveUiPrefs({ sweepRowHeight: h });
+  syncSweepUi();
+  if (pano.active) {
+    const maxHistory = Math.ceil(water.height / pano.rowHeight) + 1;
+    if (pano.history.length > maxHistory) pano.history.length = maxHistory;
+    redrawWater();
+  }
+}
+if ($('sweepRepeat')) $('sweepRepeat').onchange = (e) => {
+  pano.repeat = e.target.checked;
+  saveUiPrefs({ sweepRepeat: pano.repeat });
+};
+if ($('sweepRowHeight')) $('sweepRowHeight').oninput = (e) => setSweepRowHeight(e.target.value);
+if ($('sweepRowHeightNum')) $('sweepRowHeightNum').oninput = (e) => {
+  if (e.target.checkValidity()) setSweepRowHeight(e.target.value);
+};
 if ($('sweepGo')) $('sweepGo').onclick = () => runPanorama();
 if ($('sweepStopBtn')) $('sweepStopBtn').onclick = () => {
   if (pano.running) { pano.cancel = true; panoStatus('Stopping sweep…'); }
   else if (pano.active) exitPanorama();
 };
+syncSweepUi();
 
 // Start without a click: connect to the remembered port as soon as the page
 // loads and whenever a device is plugged in (only ports this site was granted).

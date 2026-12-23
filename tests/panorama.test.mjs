@@ -15,7 +15,7 @@ function loadFns() {
   vm.runInContext(
     appSource.slice(clampStart, clampEnd) + '\n' +
       appSource.slice(panoStart, panoEnd) + '\n' +
-      'this.clamp=clamp;this.panoramaCenters=panoramaCenters;this.stitchPanorama=stitchPanorama;this.panoramaFrequencyAt=panoramaFrequencyAt;this.panoramaDisplayRange=panoramaDisplayRange;',
+      'this.clamp=clamp;this.panoramaCenters=panoramaCenters;this.stitchPanorama=stitchPanorama;this.panoramaFrequencyAt=panoramaFrequencyAt;this.panoramaDisplayRange=panoramaDisplayRange;this.expandPanoRows=expandPanoRows;',
     ctx,
   );
   return ctx;
@@ -85,4 +85,19 @@ test('panoramaDisplayRange covers the sweep range rather than the capture span',
   // Axis endpoints from axisTicks formula: center +/- rate/2
   assert.equal(d.frequency - d.rate / 2e6, 2100);
   assert.equal(d.frequency + d.rate / 2e6, 2200);
+});
+
+test('expandPanoRows repeats each sweep by rowHeight and preserves gaps', () => {
+  const c = loadFns();
+  const a = new Float32Array([1, 2]), b = new Float32Array([3, 4]);
+  const rows = c.expandPanoRows([{ spectrum: a }, null, { spectrum: b }], 10, 3);
+  assert.equal(rows.length, 9);
+  assert.deepEqual(Array.from(rows.slice(0, 3)), [a, a, a]);
+  assert.deepEqual(Array.from(rows.slice(3, 6)), [null, null, null]);
+  assert.deepEqual(Array.from(rows.slice(6, 9)), [b, b, b]);
+  // clipped to panel height
+  assert.equal(c.expandPanoRows([{ spectrum: a }, { spectrum: b }], 5, 4).length, 5);
+  assert.equal(c.expandPanoRows([{ spectrum: a }], 0, 4).length, 0);
+  // accepts plain spectrum rows for older callers
+  assert.equal(c.expandPanoRows([a], 2, 2)[1], a);
 });

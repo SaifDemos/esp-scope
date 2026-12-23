@@ -238,6 +238,11 @@
           <label>Start <span>MHz</span><input id="sweepStart" type="number" min="100" max="6000" step="1" value="2400" /></label>
           <label>Stop <span>MHz</span><input id="sweepStop" type="number" min="100" max="6000" step="1" value="2484" /></label>
         </div>
+        <label class="check"><input id="sweepRepeat" type="checkbox" />Repeat (continuous sweeping)</label>
+        <label
+          >Waterfall row height <output id="sweepRowHeightValue">6 px</output
+          ><div class="slider-row"><input id="sweepRowHeight" type="range" min="1" max="20" step="1" value="6" /><input id="sweepRowHeightNum" type="number" min="1" max="20" step="1" value="6" aria-label="Panorama waterfall row height in pixels" /></div></label
+        >
         <div class="actions"><button id="sweepGo" type="button" disabled>Start sweep</button><button id="sweepStopBtn" type="button" disabled>Stop</button></div>
         <p id="sweepStatus" class="note">Panorama idle.</p>
         <details id="gpioControls" hidden>
