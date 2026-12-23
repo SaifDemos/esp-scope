@@ -2,40 +2,59 @@
 
 A browser spectrum viewer and LTE cell scanner for ESP32 boards. Receive only.
 
+## [▶ Open ESP Scope](https://saifdemos.github.io/esp-scope/)
+
+Nothing to install on your computer: plug in the board, open the page and click
+**Connect ESP-SDR**.
+
+![Live spectrum and waterfall of an LTE carrier](docs/spectrum-waterfall.png)
+
+![Panorama sweep from 2100 to 2200 MHz](docs/panorama-sweep.png)
+
+## Features added
+
+| Feature | What it does |
+|---|---|
+| LTE cell scan | Finds FDD and TDD cells and reads cell ID, bandwidth, antenna ports and frame number from the MIB |
+| Panorama sweep | Stitches several captures into one wide view, once or repeatedly |
+| Frequency memories | Saves frequencies with their settings, with JSON import and export |
+| Sonification | Turns the spectrum into sound (not radio demodulation) |
+| Themes | Dark blue interface and a purple or classic waterfall |
+| Settings panel | Hides to give the plots more room (press S) |
+| 1 Mbaud adapters | Connects to boards with an original CP2102 |
+
+The live spectrum, waterfall, tuning, gain, bandwidth and GPIO controls and the
+firmware installer come from ESP-WebSDR.
+
+## What you need
+
+- An ESP32 board supported by
+  [ESP-SDR](https://github.com/ESPARGOS/esp-sdr) and a USB **data** cable
+- Chrome, Edge, or another browser with WebSerial or WebUSB
+- The ESP-SDR firmware on the board. **Flash Firmware…** in the connect menu
+  installs it.
+
+**Original CP2102 adapters** top out near 1 Mbaud, while the packaged firmware
+starts at 2 Mbaud. Those boards need ESP-SDR built for a 1 Mbaud UART rate.
+
+Tested on a classic ESP32 (38-pin, CP2102). The cell scan records short separate
+bursts, so it takes minutes, especially on TDD. Parts of this code are
+AI-generated.
+
 ESP Scope is a modified version of
 [ESP-WebSDR](https://github.com/ESPARGOS/esp-web-sdr) by ESPARGOS
 (Florian Euchner, Zoltan Doczi and contributors), changed in December 2026.
 It is an independent project, not affiliated with or endorsed by ESPARGOS.
 
-## What is added
-
-- **LTE cell scan:** finds FDD and TDD cells and decodes the cell ID, bandwidth,
-  antenna ports and frame number from the MIB
-- **Panorama sweep** across ranges wider than one capture
-- **Frequency memories**, waterfall themes, spectrum sonification and a hideable
-  settings panel
-- **Fix** for adapters that run at 1 Mbaud, such as the original CP2102
-- A new dark look
-
-Tested on a classic ESP32 (38-pin, CP2102). With that adapter, the
-[ESP-SDR firmware](https://github.com/ESPARGOS/esp-sdr) also has to be built for
-a 1 Mbaud UART rate.
-
-The cell scan records short separate bursts, so it takes minutes, especially on
-TDD. Parts of this code are AI-generated.
-
-## Run it
-
-You need a browser with WebSerial or WebUSB (Chrome, Edge, Brave with serial
-enabled, or Firefox 151+) and a board with the ESP-SDR firmware.
+## Run it locally
 
 ```sh
-git clone https://github.com/SaifDemos/esp-web-sdr
-cd esp-web-sdr
+git clone https://github.com/SaifDemos/esp-scope
+cd esp-scope
 python -m http.server 8000 --bind 127.0.0.1
 ```
 
-Open http://localhost:8000 and click **Connect ESP-SDR**.
+Open http://localhost:8000.
 
 ## Troubleshooting
 
