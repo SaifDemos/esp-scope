@@ -1,18 +1,102 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 let gainMode = 'HARDWARE';
+const UI_KEY = 'espSdrUi';
+function loadUiPrefs() {
+  try {
+    const v = JSON.parse(localStorage.getItem(UI_KEY) || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch (e) { return {}; }
+}
+function saveUiPrefs(patch) {
+  try { localStorage.setItem(UI_KEY, JSON.stringify({ ...loadUiPrefs(), ...patch })); } catch (e) {}
+}
+const uiPrefs = loadUiPrefs();
+let waterfallThemeName = uiPrefs.waterfallTheme === 'websdr' ? 'websdr' : 'classic';
+let settingsOpen = uiPrefs.settingsOpen !== false;
+
+function typingTarget(el) {
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') return !['checkbox', 'radio', 'button', 'submit', 'range', 'color'].includes(el.type);
+  return false;
+}
+
+function makeLut(stops) {
+  return Array.from({ length: 256 }, (_, i) => {
+    const p = (i / 255) * (stops.length - 1),
+      j = Math.min(stops.length - 2, Math.floor(p)),
+      t = p - j;
+    return stops[j].map((v, k) => Math.round(v * (1 - t) + stops[j + 1][k] * t));
+  });
+}
+function makeLut32(palette) {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const [r, g, b] = palette[i];
+    t[i] = ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+  }
+  return t;
+}
+const WATERFALL_THEMES = {
+  classic: {
+    label: 'Classic',
+    background: '#11191e',
+    stops: [[3,8,23],[18,31,81],[38,63,153],[30,139,181],[66,213,174],[217,237,103],[255,162,61],[255,244,228]],
+  },
+  websdr: {
+    label: 'WebSDR',
+    background: '#000014',
+    stops: [[0,0,0],[0,0,40],[20,0,80],[90,0,140],[170,40,170],[255,120,80],[255,255,255]],
+  },
+};
+function waterfallPalette(name) {
+  const theme = WATERFALL_THEMES[name] || WATERFALL_THEMES.classic;
+  if (!theme._lut) { theme._lut = makeLut(theme.stops); theme._lut32 = makeLut32(theme._lut); }
+  return { name: WATERFALL_THEMES[name] ? name : 'classic', background: theme.background, lut: theme._lut, lut32: theme._lut32 };
+}
+let activePalette = waterfallPalette(waterfallThemeName);
+
+function applyWaterfallTheme(name, persist) {
+  waterfallThemeName = WATERFALL_THEMES[name] ? name : 'classic';
+  activePalette = waterfallPalette(waterfallThemeName);
+  if (persist) saveUiPrefs({ waterfallTheme: waterfallThemeName });
+  const sel = $('waterfallTheme');
+  if (sel && sel.value !== waterfallThemeName) sel.value = waterfallThemeName;
+  if (typeof redrawWater === 'function') {
+    if (typeof water !== 'undefined' && water) { wc.fillStyle = activePalette.background; wc.fillRect(0, 0, water.width, water.height); }
+    redrawWater();
+  }
+}
+
 function preferredSampleRate(rates = radio.rxRates) {
   return rates.includes(80000000) ? 80000000 : Math.max(...rates);
+}
+function clamp(n, min, max) { return Math.max(min, Math.min(max, n)); }
+function syncNumberPair(rangeEl, numEl) {
+  if (!rangeEl || !numEl) return;
+  numEl.min = rangeEl.min; numEl.max = rangeEl.max; numEl.step = rangeEl.step; numEl.value = rangeEl.value;
+}
+function setControlValue(id, value) {
+  const r = $(id), n = $(id + 'Num');
+  if (r) r.value = String(value);
+  if (n) n.value = String(r ? r.value : value);
 }
 function applyRadioProfile() {
   const tuning = radio.frequencyInput();
   $('frequency').min = tuning.min;
   $('frequency').max = tuning.max;
   $('frequency').step = tuning.step;
+  const ss = $('sweepStart'), se = $('sweepStop');
+  if (ss) { ss.min = tuning.min; ss.max = tuning.max; ss.step = tuning.step; }
+  if (se) { se.min = tuning.min; se.max = tuning.max; se.step = tuning.step; }
   $('gain').min = radio.gainMin;
   $('gain').max = radio.gainMax;
   $('gain').step = radio.gainStep;
   $('gain').value = Math.min(Math.max(40, radio.gainMin), radio.gainMax);
+  syncNumberPair($('gain'), $('gainNum'));
   $('gainValue').textContent = `${$('gain').value} / ${radio.gainMax}`;
   if (!radio.hasGain || (!radio.hasHardwareAgc && gainMode === 'HARDWARE')) gainMode = 'MANUAL';
   for (const [id, rates] of [['rate', radio.rxRates]]) {
@@ -62,22 +146,7 @@ const spec = $('spectrum'),
   water = $('waterfall'),
   sc = spec.getContext('2d'),
   wc = water.getContext('2d');
-const lut = Array.from({ length: 256 }, (_, i) => {
-  const stops = [
-    [3, 8, 23],
-    [18, 31, 81],
-    [38, 63, 153],
-    [30, 139, 181],
-    [66, 213, 174],
-    [217, 237, 103],
-    [255, 162, 61],
-    [255, 244, 228],
-  ];
-  const p = (i / 255) * (stops.length - 1),
-    j = Math.min(stops.length - 2, Math.floor(p)),
-    t = p - j;
-  return stops[j].map((v, k) => Math.round(v * (1 - t) + stops[j + 1][k] * t));
-});
+const lut = activePalette.lut;
 
 // ---- display zoom (wheel), pan (drag), reset (double-click) -------------
 // view = visible fraction [a, b] of the received span; the waterfall keeps its
@@ -151,13 +220,7 @@ function paintRows(rows, y0) {
     floor = Number($('floor').value),
     range = Number($('range').value),
     scale = 255 / range;
-  if (!lut32) {
-    lut32 = new Uint32Array(256);
-    for (let i = 0; i < 256; i++) {
-      const [r, g, b] = lut[i];
-      lut32[i] = ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
-    }
-  }
+  const lut32 = activePalette.lut32;
   const img = wc.createImageData(W, n),
     px = new Uint32Array(img.data.buffer),
     lo = m.lo,
@@ -180,7 +243,7 @@ function pushWater(rowsNewestFirst) {
   if (waterHist.length > water.height) waterHist.length = water.height;
 }
 function redrawWater() {
-  wc.fillStyle = '#11191e';
+  wc.fillStyle = activePalette.background;
   wc.fillRect(0, 0, water.width, water.height);
   paintRows(waterHist.slice(0, water.height), 0);
 }
@@ -361,7 +424,7 @@ function clear() {
   waterHist = [];
   if (!keepView) view = { a: 0, b: 1 };
   keepView = false;
-  wc.fillStyle = '#11191e';
+  wc.fillStyle = activePalette.background;
   wc.fillRect(0, 0, water.width, water.height);
   draw();
 }
@@ -371,7 +434,7 @@ function resize() {
   spec.height = Math.round(spec.clientHeight * d);
   water.width = Math.round(water.clientWidth);
   water.height = Math.round(water.clientHeight);
-  wc.fillStyle = '#11191e';
+  wc.fillStyle = activePalette.background;
   wc.fillRect(0, 0, water.width, water.height);
   redrawWater();
   draw();
@@ -1500,6 +1563,32 @@ $('autoscale').onchange = () => {
     } catch (e) {}
   });
 }
+
+function applySettingsOpen(open, persist) {
+  settingsOpen = !!open;
+  const layout = $('layout');
+  if (layout) layout.classList.toggle('settings-collapsed', !settingsOpen);
+  const btn = $('settingsToggle');
+  if (btn) {
+    btn.setAttribute('aria-expanded', String(settingsOpen));
+    btn.textContent = settingsOpen ? 'Hide settings' : 'Show settings';
+    btn.title = (settingsOpen ? 'Hide settings' : 'Show settings') + ' (S)';
+  }
+  if (persist) saveUiPrefs({ settingsOpen });
+  // Canvas width changes with layout; resize after reflow.
+  requestAnimationFrame(() => { resize(); labels(); });
+}
+
+$('settingsToggle').onclick = () => applySettingsOpen(!settingsOpen, true);
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key !== 's' && e.key !== 'S') return;
+  if (typingTarget(document.activeElement)) return;
+  e.preventDefault();
+  applySettingsOpen(!settingsOpen, true);
+});
+applySettingsOpen(settingsOpen, false);
+applyWaterfallTheme(waterfallThemeName, false);
 
 // Start without a click: connect to the remembered port as soon as the page
 // loads and whenever a device is plugged in (only ports this site was granted).

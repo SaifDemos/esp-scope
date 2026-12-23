@@ -25,6 +25,9 @@
         </div>
       </div>
       <div class="connection">
+        <button id="settingsToggle" type="button" aria-controls="settingsPanel" aria-expanded="true" title="Show/hide settings (S)">
+          Settings
+        </button>
         <span id="light"></span><span id="status">Disconnected</span>
         <div id="chipIdentity" class="chip-identity" hidden>
           <span id="deviceModel" aria-live="polite" aria-describedby="chipStats" tabindex="0" hidden></span>
@@ -64,8 +67,8 @@
         </div>
       </div>
     </header>
-    <main>
-      <aside>
+    <main id="layout">
+      <aside id="settingsPanel">
         <label
           >Center frequency <span>MHz</span
           ><input id="frequency" type="number" min="100" max="6000" step="1" value="2412"
