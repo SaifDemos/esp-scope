@@ -75,6 +75,11 @@ function preferredSampleRate(rates = radio.rxRates) {
   return rates.includes(80000000) ? 80000000 : Math.max(...rates);
 }
 function clamp(n, min, max) { return Math.max(min, Math.min(max, n)); }
+function normalizeTuneMHz(value, min, max) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return Math.round((Number(min) + Number(max)) / 2);
+  return clamp(n, Number(min), Number(max));
+}
 function syncNumberPair(rangeEl, numEl) {
   if (!rangeEl || !numEl) return;
   numEl.min = rangeEl.min; numEl.max = rangeEl.max; numEl.step = rangeEl.step; numEl.value = rangeEl.value;
@@ -122,6 +127,9 @@ function applyRadioProfile() {
   if (!radio.validFrequency(tuneFrequency)) {
     tuneFrequency = 2412;
     $('frequency').value = '2412';
+  } else if (typeof radio.nearestFrequency === 'function') {
+    tuneFrequency = radio.nearestFrequency(tuneFrequency);
+    $('frequency').value = String(tuneFrequency);
   }
   state();
   labels();
@@ -699,6 +707,9 @@ function state() {
   updateCaptureModeControls(usable);
   updateRateAndFftOptions();
   updateGainAndBandwidthControls(usable);
+  for (const id of ['floor', 'range']) { const n = $(id + 'Num'); const r = $(id); if (n && r) n.disabled = r.disabled; }
+  try { syncGainDisplay(); } catch (e) {}
+  try { syncFloorRangeDisplay(); } catch (e) {}
 }
 function updateConnectionControls() {
   $('baudStatus').hidden = !connected || radio.transport !== 'UART';
@@ -770,6 +781,7 @@ function updateGainAndBandwidthControls(usable) {
   $('gainAgc').setAttribute('aria-pressed', String(gainMode === 'HARDWARE'));
   $('gainManual').setAttribute('aria-pressed', String(gainMode === 'MANUAL'));
   $('gain').disabled = gainDisabled || gainMode !== 'MANUAL';
+  if ($('gainNum')) $('gainNum').disabled = $('gain').disabled;
   const bandwidthDisabled = !usable || !radio.bandwidthRange;
   $('bandwidthOpen').disabled = bandwidthDisabled;
   $('bandwidthFilter').disabled = bandwidthDisabled;
@@ -960,8 +972,21 @@ $('gainManual').onclick = () => {
   state();
   clear();
 };
+function syncGainDisplay() {
+  const gv = $('gainValue'), g = $('gain');
+  if (gv && g) gv.textContent = `${g.value} / ${radio.gainMax}`;
+  const n = $('gainNum');
+  if (n && g && n.value !== g.value) n.value = g.value;
+}
 $('gain').oninput = () => {
-  $('gainValue').textContent = `${$('gain').value} / ${radio.gainMax}`;
+  syncGainDisplay();
+  clear();
+};
+if ($('gainNum')) $('gainNum').oninput = () => {
+  if ($('gainNum').disabled) return;
+  if (!$('gainNum').checkValidity()) return;
+  $('gain').value = $('gainNum').value;
+  syncGainDisplay();
   clear();
 };
 radio.onCaptureError = serialWarning;
@@ -1181,12 +1206,31 @@ for (const id of ['rate', 'bits', 'fft'])
     state();
     labels();
   };
-$('frequency').onchange = () => {
-  tuneFrequency = Number($('frequency').value);
+function setTuneFrequency(mhz) {
+  const input = $('frequency');
+  const min = Number(input.min) || 100;
+  const max = Number(input.max) || 6000;
+  const clamped = normalizeTuneMHz(mhz, min, max);
+  tuneFrequency = (typeof radio !== 'undefined' && radio && radio.nearestFrequency) ? radio.nearestFrequency(clamped) : clamped;
+  // keep in input range even if nearestFrequency snaps oddly
+  tuneFrequency = clamp(Math.round(tuneFrequency), min, max);
+  input.value = String(tuneFrequency);
   labels();
+}
+$('frequency').onchange = () => {
+  setTuneFrequency(Number($('frequency').value));
 };
 $('frequency').onkeydown = (e) => {
-  if (e.key === 'Enter') $('frequency').blur();
+  if (e.key === 'Enter') {
+    $('frequency').blur();
+    return;
+  }
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    const dir = e.key === 'ArrowUp' ? 1 : -1;
+    const step = e.shiftKey ? 5 : 1;
+    setTuneFrequency(tuneFrequency + dir * step);
+  }
 };
 $('frequency')
   .closest('label')
@@ -1198,38 +1242,65 @@ $('frequency')
       e.preventDefault();
       const value = Number(input.value),
         current = input.value !== '' && Number.isFinite(value) ? value : tuneFrequency;
-      tuneFrequency = radio.nearestFrequency(Math.round(current) - Math.sign(e.deltaY));
-      input.value = tuneFrequency;
-      labels();
+      setTuneFrequency(Math.round(current) - Math.sign(e.deltaY));
     },
     { passive: false },
   );
 for (const b of document.querySelectorAll('[data-freq]'))
   b.onclick = () => {
+    const f = Number(b.dataset.freq);
+    if (typeof radio !== 'undefined' && radio.nearestFrequency) { setTuneFrequency(f); return; }
+    tuneFrequency = f;
     $('frequency').value = b.dataset.freq;
-    tuneFrequency = Number(b.dataset.freq);
     labels();
   };
-for (const id of ['floor', 'range'])
-  $(id).oninput = () => {
-    $('floorValue').textContent = $('floor').value + ' dBFS';
-    $('rangeValue').textContent = $('range').value + ' dB';
-    $('scale').textContent =
-      `${$('floor').value} → ${Number($('floor').value) + Number($('range').value)} dBFS`;
+for (const b of document.querySelectorAll('.freq-step'))
+  b.onclick = () => {
+    setTuneFrequency(tuneFrequency + Number(b.dataset.step));
+  };
+function syncFloorRangeDisplay() {
+  const floor = $('floor'), range = $('range');
+  if (!floor || !range) return;
+  const fv = $('floorValue'), rv = $('rangeValue'), sc = $('scale');
+  if (fv) fv.textContent = floor.value + ' dBFS';
+  if (rv) rv.textContent = range.value + ' dB';
+  if (sc) sc.textContent = `${floor.value} → ${Number(floor.value) + Number(range.value)} dBFS`;
+  const fn = $('floorNum'), rn = $('rangeNum');
+  if (fn && fn.value !== floor.value) fn.value = floor.value;
+  if (rn && rn.value !== range.value) rn.value = range.value;
+}
+for (const id of ['floor', 'range']) {
+  $(id).oninput = () => { syncFloorRangeDisplay(); redrawWater(); draw(); };
+  const n = $(id + 'Num');
+  if (n) n.oninput = () => {
+    if (n.disabled || !n.checkValidity()) return;
+    $(id).value = n.value;
+    syncFloorRangeDisplay();
     redrawWater();
     draw();
   };
+}
+syncFloorRangeDisplay();
 $('hold').onchange = () => {
   maximum = null;
   draw();
 };
-spec.onmousemove = (e) => {
-  if (!latest) return;
-  const x = viewFrac(e.clientX, spec),
-    i = Math.max(0, Math.min(latest.fft - 1, Math.floor(x * latest.fft)));
-  $('cursor').textContent =
-    `${((latest.frequency * 1e6 + (x - 0.5) * latest.rate) / 1e6).toFixed(5)} MHz · ${latest.spectrum[i].toFixed(1)} dBFS`;
-};
+function cursorReadout(e, el) {
+  const c = latest || config();
+  if (!c || !c.rate) return;
+  const x = viewFrac(e.clientX, el);
+  const freqMhz = (c.frequency * 1e6 + (x - 0.5) * c.rate) / 1e6;
+  let level = '';
+  if (latest && latest.spectrum && latest.spectrum.length) {
+    const i = Math.max(0, Math.min(latest.spectrum.length - 1, Math.floor(x * latest.spectrum.length)));
+    level = ` · ${latest.spectrum[i].toFixed(1)} dBFS`;
+  }
+  $('cursor').textContent = `${freqMhz.toFixed(5)} MHz${level}`;
+}
+spec.onmousemove = (e) => cursorReadout(e, spec);
+water.onmousemove = (e) => cursorReadout(e, water);
+spec.onmouseleave = () => { if (!latest) $('cursor').textContent = ''; };
+water.onmouseleave = () => { if (!latest) $('cursor').textContent = ''; };
 function queueTune(e, el) {
   if (suppressClick) {
     suppressClick = false;

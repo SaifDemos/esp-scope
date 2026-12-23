@@ -70,9 +70,17 @@
     <main id="layout">
       <aside id="settingsPanel">
         <label
-          >Center frequency <span>MHz</span
+          >Center frequency <span>MHz (whole MHz)</span
           ><input id="frequency" type="number" min="100" max="6000" step="1" value="2412"
         /></label>
+        <div class="freq-steps" aria-label="Frequency step buttons">
+          <button type="button" class="freq-step" data-step="-20">−20</button>
+          <button type="button" class="freq-step" data-step="-5">−5</button>
+          <button type="button" class="freq-step" data-step="-1">−1</button>
+          <button type="button" class="freq-step" data-step="1">+1</button>
+          <button type="button" class="freq-step" data-step="5">+5</button>
+          <button type="button" class="freq-step" data-step="20">+20</button>
+        </div>
         <div class="presets">
           <button data-freq="2442">2.442 GHz</button><button data-freq="5500">5.500 GHz</button>
         </div>
@@ -93,8 +101,7 @@
         </div>
         <label
           >Manual gain index <output id="gainValue">40</output
-          ><input id="gain" type="range" min="0" max="0" step="1" value="0" disabled
-        /></label>
+          ><div class="slider-row"><input id="gain" type="range" min="0" max="0" step="1" value="0" disabled /><input id="gainNum" type="number" min="0" max="0" step="1" value="0" disabled aria-label="Manual gain index" /></div></label>
         <p id="gainStatus" class="note"></p>
         <div id="bandwidthControl" hidden>
           <div class="gain-control">
@@ -188,10 +195,10 @@
         <div class="eyebrow">Display</div>
         <label
           >Floor <output id="floorValue">−100 dBFS</output
-          ><input id="floor" type="range" min="-140" max="-40" value="-100" /></label
+          ><div class="slider-row"><input id="floor" type="range" min="-140" max="-40" value="-100" /><input id="floorNum" type="number" min="-140" max="-40" step="1" value="-100" aria-label="Floor dBFS" /></div></label
         ><label
           >Range <output id="rangeValue">80 dB</output
-          ><input id="range" type="range" min="20" max="120" value="80" /></label
+          ><div class="slider-row"><input id="range" type="range" min="20" max="120" value="80" /><input id="rangeNum" type="number" min="20" max="120" step="1" value="80" aria-label="Range dB" /></div></label
         ><label
           >Waterfall theme<select id="waterfallTheme">
             <option value="classic" selected>Classic</option>
