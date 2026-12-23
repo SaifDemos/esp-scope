@@ -231,6 +231,15 @@
           ><div class="slider-row"><input id="sonifyVolume" type="range" min="0" max="100" step="1" value="20" /><input id="sonifyVolumeNum" type="number" min="0" max="100" step="1" value="20" aria-label="Sonification volume percent" /></div></label
         >
         <div class="actions"><button id="sonifyMute" type="button" aria-pressed="false">Mute</button></div>
+        <div class="divider"></div>
+        <div class="eyebrow">Panorama (sweep)</div>
+        <p class="note sonify-note">Sweeps by retuning in ~0.75× span steps and stitches the middle parts. Receive-only; failed or stale steps show as gaps.</p>
+        <div class="pair">
+          <label>Start <span>MHz</span><input id="sweepStart" type="number" min="100" max="6000" step="1" value="2400" /></label>
+          <label>Stop <span>MHz</span><input id="sweepStop" type="number" min="100" max="6000" step="1" value="2484" /></label>
+        </div>
+        <div class="actions"><button id="sweepGo" type="button" disabled>Start sweep</button><button id="sweepStopBtn" type="button" disabled>Stop</button></div>
+        <p id="sweepStatus" class="note">Panorama idle.</p>
         <details id="gpioControls" hidden>
           <summary>GPIO</summary>
           <p class="gpio-help">Z: high impedance · 0: low · 1: high</p>

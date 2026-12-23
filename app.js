@@ -72,6 +72,63 @@ function sonifyLevel(dbfs, squelchDbfs, floorDbfs = -120) {
   return clamp((d - squelchDbfs) / denom, 0, 1);
 }
 
+// ---- panorama (sweep) pure helpers ----------------------------------------
+// Each step tunes to a whole MHz center, captures one span, and keeps the
+// middle 80% (trimming 10% from each edge). With a 0.75 x span step the
+// kept slices overlap slightly, so they tile without seams.
+const PANO_STEP_FRAC = 0.75;
+const PANO_CORE_FRAC = 0.8;
+function panoramaCenters(start, stop, spanMhz, min, max, stepFrac = PANO_STEP_FRAC) {
+  const a = Math.round(Number(start)),
+    b = Math.round(Number(stop));
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !(spanMhz > 0)) return [];
+  const lo = clamp(a, min, max),
+    hi = clamp(b, min, max);
+  if (hi <= lo) return [];
+  const step = Math.max(1, spanMhz * stepFrac),
+    edge = (spanMhz * (1 - PANO_CORE_FRAC)) / 2;
+  const centers = [clamp(Math.round(lo + edge - 0.05 * step), min, max)];
+  while (centers.length < 10000) {
+    const last = centers[centers.length - 1];
+    if (last >= max || last + edge >= hi) break;
+    const next = clamp(Math.round(last + step), min, max);
+    if (next === last) break;
+    centers.push(next);
+  }
+  return centers;
+}
+// Stitch fresh captures onto [start, stop] with `bins` output columns.
+// Captures with fresh:false (or no spectrum) contribute nothing: those columns
+// stay NaN so the renderer shows a visible gap instead of old data.
+function stitchPanorama(captures, start, stop, bins) {
+  const out = new Float32Array(bins).fill(NaN),
+    coverage = new Uint8Array(bins),
+    width = stop - start;
+  if (!(width > 0) || !(bins > 0)) return { spectrum: out, coverage };
+  const trim = (1 - PANO_CORE_FRAC) / 2;
+  for (const cap of captures) {
+    if (!cap || !cap.fresh || !cap.spectrum?.length || !(cap.rate > 0)) continue;
+    const n = cap.spectrum.length,
+      spanMhz = cap.rate / 1e6;
+    const j0 = trim * n,
+      j1 = (1 - trim) * n;
+    for (let i = 0; i < bins; i++) {
+      const fMHz = start + ((i + 0.5) / bins) * width;
+      const j = ((fMHz - cap.centerMHz) / spanMhz + 0.5) * n;
+      if (j < j0 || j > j1) continue;
+      const a = Math.max(0, Math.floor(j)),
+        b = Math.min(n - 1, Math.ceil(j));
+      const v = a === b ? cap.spectrum[a] : cap.spectrum[a] + (cap.spectrum[b] - cap.spectrum[a]) * (j - a);
+      if (!Number.isFinite(v)) continue;
+      if (!coverage[i] || v > out[i]) { out[i] = v; coverage[i] = 1; }
+    }
+  }
+  return { spectrum: out, coverage };
+}
+function panoramaFrequencyAt(frac, start, stop) {
+  return start + clamp(Number(frac) || 0, 0, 1) * (stop - start);
+}
+
 const sonify = {
   ctx: null,
   osc: null,
@@ -179,8 +236,13 @@ function applyRadioProfile() {
   $('frequency').max = tuning.max;
   $('frequency').step = tuning.step;
   const ss = $('sweepStart'), se = $('sweepStop');
-  if (ss) { ss.min = tuning.min; ss.max = tuning.max; ss.step = tuning.step; }
-  if (se) { se.min = tuning.min; se.max = tuning.max; se.step = tuning.step; }
+  if (ss && se) {
+    for (const el of [ss, se]) { el.min = tuning.min; el.max = tuning.max; el.step = tuning.step; }
+    const lo = clamp(tuneFrequency - 40, tuning.min, tuning.max);
+    const hi = clamp(tuneFrequency + 40, tuning.min, tuning.max);
+    ss.value = String(lo);
+    se.value = String(hi);
+  }
   $('gain').min = radio.gainMin;
   $('gain').max = radio.gainMax;
   $('gain').step = radio.gainStep;
@@ -234,6 +296,22 @@ let connected = false,
   tuneFrequency = 2412,
   analogBandwidth = 20;
 let loopDone = Promise.resolve();
+const pano = {
+  active: false,
+  running: false,
+  cancel: false,
+  start: 2400,
+  stop: 2484,
+  bins: 2048,
+  centers: [],
+  captures: [],
+  rows: [],
+  spectrum: null,
+  coverage: null,
+  elapsedMs: 0,
+  gaps: 0,
+  saved: null,
+};
 const spec = $('spectrum'),
   water = $('waterfall'),
   sc = spec.getContext('2d'),
@@ -334,9 +412,39 @@ function pushWater(rowsNewestFirst) {
   waterHist = rowsNewestFirst.concat(waterHist);
   if (waterHist.length > water.height) waterHist.length = water.height;
 }
+const PANO_GAP_COLOR = '#3a2024';
+function paintPanoRows(rows, y0) {
+  const n = rows.length;
+  if (!n) return;
+  const W = water.width,
+    floor = Number($('floor').value),
+    range = Number($('range').value),
+    scale = 255 / range,
+    lut32 = activePalette.lut32,
+    gap32 = ((255 << 24) | (0x24 << 16) | (0x20 << 8) | 0x3a) >>> 0;
+  const img = wc.createImageData(W, n),
+    px = new Uint32Array(img.data.buffer);
+  for (let r = 0; r < n; r++) {
+    const row = rows[r],
+      base = r * W;
+    if (!row) { px.fill(gap32, base, base + W); continue; }
+    for (let x = 0; x < W; x++) {
+      const v = row[Math.min(row.length - 1, Math.floor((x / W) * row.length))];
+      if (!Number.isFinite(v)) { px[base + x] = gap32; continue; }
+      let q = (v - floor) * scale;
+      q = q < 0 ? 0 : q > 255 ? 255 : q | 0;
+      px[base + x] = lut32[q];
+    }
+  }
+  wc.putImageData(img, 0, y0);
+}
 function redrawWater() {
   wc.fillStyle = activePalette.background;
   wc.fillRect(0, 0, water.width, water.height);
+  if (typeof pano !== 'undefined' && pano.active) {
+    paintPanoRows(pano.rows.slice(0, water.height), 0);
+    return;
+  }
   paintRows(waterHist.slice(0, water.height), 0);
 }
 for (const el of [spec, water, $('axisCanvas')]) {
@@ -580,6 +688,25 @@ function labels(f) {
   drawAxis(c);
   measBar(c);
 }
+function drawPanoTrace(values, floor, range) {
+  if (!values) return;
+  const w = spec.width,
+    h = spec.height,
+    d = Math.min(devicePixelRatio || 1, 2);
+  sc.beginPath();
+  let started = false;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (!Number.isFinite(v)) { started = false; continue; }
+    const x = ((i + 0.5) / values.length) * w,
+      y = Math.max(0, Math.min(h, (1 - (v - floor) / range) * h));
+    if (started) sc.lineTo(x, y);
+    else { sc.moveTo(x, y); started = true; }
+  }
+  sc.strokeStyle = '#37c964';
+  sc.lineWidth = 1.2 * d;
+  sc.stroke();
+}
 function draw() {
   const w = spec.width,
     h = spec.height,
@@ -591,6 +718,15 @@ function draw() {
   sc.lineWidth = d;
   sc.font = `${14 * d}px Carlito,sans-serif`;
   drawLevelGrid(w, h, d, floor, range);
+  if (typeof pano !== 'undefined' && pano.active) {
+    const c = panoConfig();
+    const savedView = view;
+    view = { a: 0, b: 1 };
+    drawFrequencyGrid(w, h, d, c);
+    view = savedView;
+    if (pano.spectrum) drawPanoTrace(pano.spectrum, floor, range);
+    return;
+  }
   drawFrequencyGrid(w, h, d);
   if ($('hold').checked) drawTrace(maximum, '#e6b969', false, floor, range);
   drawTrace(trace, '#37c964', true, floor, range);
@@ -609,8 +745,8 @@ function drawLevelGrid(w, h, d, floor, range) {
   }
 }
 // Vertical frequency lines, plus a dashed line at a pending retune.
-function drawFrequencyGrid(w, h, d) {
-  const c = latest ? { frequency: latest.frequency, rate: latest.rate } : config(),
+function drawFrequencyGrid(w, h, d, override) {
+  const c = override || (latest ? { frequency: latest.frequency, rate: latest.rate } : config()),
     t = axisTicks(c, w);
   for (const [ticks, color] of [
     [t.minors, '#202a2f'],
@@ -625,7 +761,7 @@ function drawFrequencyGrid(w, h, d) {
     }
     sc.stroke();
   }
-  if (tuneFrequency !== c.frequency) {
+  if (!override && tuneFrequency !== c.frequency) {
     const x = t.x(tuneFrequency * 1e6);
     sc.save();
     sc.setLineDash([4 * d, 4 * d]);
@@ -671,6 +807,7 @@ function drawTrace(values, color, fill, floor, range) {
   }
 }
 function render(f) {
+  if (typeof pano !== 'undefined' && pano.active) return;
   const k = [
     f.frequency,
     f.rate,
@@ -792,6 +929,7 @@ function state() {
   updateCaptureModeControls(usable);
   updateRateAndFftOptions();
   updateGainAndBandwidthControls(usable);
+  if (typeof updatePanoramaControls === 'function') updatePanoramaControls(usable);
   for (const id of ['floor', 'range']) { const n = $(id + 'Num'); const r = $(id); if (n && r) n.disabled = r.disabled; }
   try { syncGainDisplay(); } catch (e) {}
   try { syncFloorRangeDisplay(); } catch (e) {}
@@ -1392,6 +1530,12 @@ water.onmousemove = (e) => cursorReadout(e, water);
 spec.onmouseleave = () => { if (!latest) $('cursor').textContent = ''; };
 water.onmouseleave = () => { if (!latest) $('cursor').textContent = ''; };
 function queueTune(e, el) {
+  if (typeof pano !== 'undefined' && pano.active) {
+    if (e.detail > 1) return;
+    const r = el.getBoundingClientRect();
+    exitPanorama(panoramaFrequencyAt((e.clientX - r.left) / r.width, pano.start, pano.stop));
+    return;
+  }
   if (suppressClick) {
     suppressClick = false;
     return;
@@ -1561,6 +1705,7 @@ function specFrame() {
   if (connected && !paused && spectrumMode) specRAF = requestAnimationFrame(specFrame);
 }
 function renderSpec(rows) {
+  if (typeof pano !== 'undefined' && pano.active) return;
   const c = specConfig(),
     k = specDisplayKey(c);
   rows = rows.filter((row) => row.key === k);
@@ -1779,6 +1924,173 @@ if ($('sonifyVolume')) $('sonifyVolume').oninput = (e) => setSonifyVolume(e.targ
 if ($('sonifyVolumeNum')) $('sonifyVolumeNum').oninput = (e) => { if (e.target.checkValidity()) setSonifyVolume(e.target.value); };
 if ($('sonifyMute')) $('sonifyMute').onclick = () => { sonify.muted = !sonify.muted; syncSonifyUi(); if (sonify.enabled) sonifyUpdateFromSpectrum((latest && latest.spectrum) || null); else sonifyApply(0, 440); };
 syncSonifyUi();
+
+// ---- panorama (sweep) -----------------------------------------------------
+function panoConfig() {
+  return {
+    frequency: (pano.start + pano.stop) / 2,
+    rate: Number($('rate').value),
+    bits: Number($('bits').value),
+    fft: pano.bins,
+    bandwidth: analogBandwidth,
+    gainMode: gainMode,
+    gain: Number($('gain').value),
+    trigger: { mode: 'free' },
+  };
+}
+function panoStatus(text) {
+  const el = $('sweepStatus');
+  if (el) el.textContent = text;
+}
+function updatePanoramaControls(usable) {
+  const go = $('sweepGo'), stop = $('sweepStopBtn');
+  if (go) go.disabled = !usable || pano.active || pano.running;
+  if (stop) {
+    stop.disabled = !pano.running && !pano.active;
+    stop.textContent = pano.running ? 'Stop' : 'Close panorama';
+  }
+}
+function panoRender(stitched, step, total) {
+  const c = panoConfig();
+  labels(c);
+  draw();
+  redrawWater();
+  const done = step + 1;
+  panoStatus(
+    `Sweep ${done}/${total} · ${pano.centers[step]} MHz · ${(pano.elapsedMs / 1000).toFixed(1)} s` +
+      (pano.gaps ? ` · ${pano.gaps} gap${pano.gaps === 1 ? '' : 's'}` : ''),
+  );
+  $('cursor').textContent = `${pano.start.toFixed(3)} – ${pano.stop.toFixed(3)} MHz · click a signal to return`;
+  $('empty').hidden = true;
+  const finite = Array.from(stitched.spectrum).filter(Number.isFinite);
+  $('peak').textContent = finite.length
+    ? ((pano.start + (stitched.spectrum.indexOf(Math.max(...finite)) / pano.bins) * (pano.stop - pano.start))).toFixed(3)
+    : '—';
+}
+function exitPanorama(freq) {
+  if (!pano.active) return;
+  const saved = pano.saved;
+  pano.active = false;
+  pano.running = false;
+  pano.cancel = true;
+  if (saved) {
+    tuneFrequency = saved.tuneFrequency;
+    view = saved.view;
+    trace = saved.trace;
+    maximum = saved.maximum;
+    latest = saved.latest;
+    waterHist = saved.waterHist;
+    key = saved.key;
+  }
+  paused = false;
+  if (freq != null) setTuneFrequency(freq);
+  panoStatus(freq != null ? `Closed panorama; tuned to ${Math.round(freq)} MHz.` : 'Panorama closed.');
+  clear();
+  state();
+  if (connected) loop();
+}
+async function runPanorama() {
+  if (!connected || pano.running || connectionBusy || radio.changingBaud || radio.changingGpio) return;
+  const tuning = radio.frequencyInput();
+  const startEl = $('sweepStart'), stopEl = $('sweepStop');
+  const start = clamp(Math.round(Number(startEl.value)), tuning.min, tuning.max);
+  const stop = clamp(Math.round(Number(stopEl.value)), tuning.min, tuning.max);
+  if (!Number.isFinite(start) || !Number.isFinite(stop) || start >= stop) {
+    error('Panorama stop frequency must be above start frequency, within the receiver range.');
+    return;
+  }
+  startEl.value = String(start);
+  stopEl.value = String(stop);
+  const spanMhz = Number($('rate').value) / 1e6;
+  const centers = panoramaCenters(start, stop, spanMhz, tuning.min, tuning.max);
+  if (!centers.length) return;
+  paused = true;
+  await loopDone;
+  pano.saved = { tuneFrequency, view, trace, maximum, latest, waterHist, key };
+  pano.active = true;
+  pano.running = true;
+  pano.cancel = false;
+  pano.start = start;
+  pano.stop = stop;
+  pano.bins = Number($('fft').value) || 2048;
+  pano.centers = centers;
+  pano.captures = [];
+  pano.rows = [];
+  pano.spectrum = null;
+  pano.coverage = null;
+  pano.elapsedMs = 0;
+  pano.gaps = 0;
+  const t0 = performance.now();
+  let lastSeq = radio.sequence;
+  error('');
+  state();
+  panoStatus(`Sweep 0/${centers.length} · starting…`);
+  for (let idx = 0; idx < centers.length && !pano.cancel; idx++) {
+    const center = centers[idx];
+    const c = { ...config(), frequency: center };
+    let fresh = null;
+    try {
+      if (!connected || radio.failed) throw radio.failed || Error('Disconnected');
+      // Retune first and let the synthesizer/front end settle before capturing.
+      await radio.run(() => radio.tune(center, c.bandwidth || 0));
+      await new Promise((r) => setTimeout(r, 150));
+      const f = await (await api('frame', c)).json();
+      // Discard stale frames: must be a new capture at the requested center/settings.
+      if (
+        f &&
+        f.frequency === center &&
+        f.rate === c.rate &&
+        f.fft === c.fft &&
+        f.sequence > lastSeq &&
+        f.crc_ok !== false
+      ) {
+        fresh = f;
+        lastSeq = f.sequence;
+      }
+    } catch (e) {
+      if (radio.failed) {
+        connected = false;
+        await radio.run(() => radio.close()).catch(() => {});
+        pano.running = false;
+        error(e, true);
+        panoStatus(`Sweep aborted: ${e?.message || e}`);
+        state();
+        return;
+      }
+      // A failed tune or missing fresh capture becomes a visible gap, never old data.
+    }
+    const cap = {
+      centerMHz: center,
+      rate: c.rate,
+      spectrum: fresh ? Float32Array.from(fresh.spectrum) : null,
+      fresh: !!fresh,
+    };
+    pano.captures.push(cap);
+    const stitched = stitchPanorama(pano.captures, start, stop, pano.bins);
+    pano.spectrum = stitched.spectrum;
+    pano.coverage = stitched.coverage;
+    if (!fresh) pano.gaps++;
+    pano.rows.unshift(fresh ? Float32Array.from(stitched.spectrum) : null);
+    if (pano.rows.length > water.height) pano.rows.length = water.height;
+    pano.elapsedMs = performance.now() - t0;
+    panoRender(stitched, idx, centers.length);
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  pano.elapsedMs = performance.now() - t0;
+  pano.running = false;
+  const steps = pano.captures.length;
+  const seconds = (pano.elapsedMs / 1000).toFixed(1);
+  panoStatus(
+    `${pano.cancel ? 'Stopped' : 'Done'}: ${start}–${stop} MHz · ${steps}/${centers.length} steps · ${seconds} s` +
+      (pano.gaps ? ` · ${pano.gaps} gap${pano.gaps === 1 ? '' : 's'}` : ''),
+  );
+  state();
+}
+if ($('sweepGo')) $('sweepGo').onclick = () => runPanorama();
+if ($('sweepStopBtn')) $('sweepStopBtn').onclick = () => {
+  if (pano.running) { pano.cancel = true; panoStatus('Stopping sweep…'); }
+  else if (pano.active) exitPanorama();
+};
 
 // Start without a click: connect to the remembered port as soon as the page
 // loads and whenever a device is plugged in (only ports this site was granted).
