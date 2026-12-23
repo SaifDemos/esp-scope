@@ -12,6 +12,8 @@
     <script defer src="serial-transport.js"></script>
     <script defer src="radio.js"></script>
     <script defer src="app.js"></script>
+    <script defer src="lte.js"></script>
+    <script defer src="cellscan.js"></script>
   </head>
   <body>
     <header>
@@ -280,6 +282,17 @@
         >
         <div class="actions"><button id="sweepGo" type="button" disabled>Start sweep</button><button id="sweepStopBtn" type="button" disabled>Stop</button></div>
         <p id="sweepStatus" class="note">Panorama idle.</p>
+        <details id="cellScanPanel">
+          <summary>Cell scan (LTE, receive only)</summary>
+          <label>From (MHz)<input id="cellStart" type="number" value="2110" step="1" /></label>
+          <label>To (MHz)<input id="cellTo" type="number" value="2170" step="1" /></label>
+          <label>Bursts per block<input id="cellBursts" type="number" value="100" min="20" max="400" step="10" /></label>
+          <div class="actions"><button id="cellScan" type="button" disabled>Scan for towers</button><button id="cellStop" type="button" disabled>Stop</button></div>
+          <label>Carrier (MHz)<input id="cellOne" type="number" value="2160" step="0.1" /></label>
+          <div class="actions"><button id="cellCheck" type="button" disabled>Check one frequency</button><button id="cellSave" type="button" disabled>Save recording</button></div>
+          <p id="cellStatus" class="note">Connect, then scan.</p>
+          <ul id="cellResults" class="note"></ul>
+        </details>
         <details id="gpioControls" hidden>
           <summary>GPIO</summary>
           <p class="gpio-help">Z: high impedance · 0: low · 1: high</p>
