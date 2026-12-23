@@ -73,6 +73,10 @@
           >Center frequency <span>MHz (whole MHz)</span
           ><input id="frequency" type="number" min="100" max="6000" step="1" value="2412"
         /></label>
+        <div class="save-memory">
+          <input id="memoryLabel" type="text" maxlength="40" placeholder="Label for this memory" aria-label="Memory label" data-memory-ui />
+          <button id="memorySave" type="button" data-memory-ui>Save</button>
+        </div>
         <div class="freq-steps" aria-label="Frequency step buttons">
           <button type="button" class="freq-step" data-step="-20">−20</button>
           <button type="button" class="freq-step" data-step="-5">−5</button>
@@ -84,6 +88,16 @@
         <div class="presets">
           <button data-freq="2442">2.442 GHz</button><button data-freq="5500">5.500 GHz</button>
         </div>
+        <details id="memories" class="memories">
+          <summary>Memories (<span id="memoryCount">0</span>)</summary>
+          <div id="memoryList"></div>
+          <p id="memoryNote" class="note">Stores frequency, span, filter and gain.</p>
+          <div class="actions">
+            <button id="memoryExport" type="button" data-memory-ui>Export JSON</button>
+            <button id="memoryImport" type="button" data-memory-ui>Import JSON</button>
+            <input id="memoryImportFile" type="file" accept="application/json,.json" hidden data-memory-ui />
+          </div>
+        </details>
         <label
           title="The receiver is zero-IF: the LO sits at 0 Hz with a DC/LO-leakage spike. Offset LO keeps the tuned frequency away from it."
           >0 Hz (zero-IF)<select id="dcMode">

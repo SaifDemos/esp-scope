@@ -290,6 +290,50 @@ function normalizeTuneMHz(value, min, max) {
   if (!Number.isFinite(n)) return Math.round((Number(min) + Number(max)) / 2);
   return clamp(n, Number(min), Number(max));
 }
+const MEMORIES_KEY = 'espSdrMemories';
+function normalizeMemory(raw, min = 100, max = 6000) {
+  if (!raw || typeof raw !== 'object' || !Number.isFinite(Number(raw.frequency))) return null;
+  const frequency = normalizeTuneMHz(raw.frequency, min, max);
+  const rate = Number(raw.rate), bandwidth = Number(raw.bandwidth), gain = Number(raw.gain);
+  return {
+    id: String(raw.id || `${frequency}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+    label: String(raw.label ?? '').trim().slice(0, 40) || `${frequency} MHz`,
+    frequency,
+    rate: Number.isFinite(rate) && rate > 0 ? Math.round(rate) : 80000000,
+    bandwidth: Number.isFinite(bandwidth) && bandwidth >= 0 ? Math.round(bandwidth) : 0,
+    gainMode: raw.gainMode === 'MANUAL' ? 'MANUAL' : 'HARDWARE',
+    gain: Number.isFinite(gain) ? Math.round(clamp(gain, 0, 127)) : 40,
+  };
+}
+function parseMemories(text, min = 100, max = 6000) {
+  let data;
+  try { data = typeof text === 'string' ? JSON.parse(text) : text; } catch (e) { return null; }
+  const list = Array.isArray(data) ? data : data && Array.isArray(data.memories) ? data.memories : null;
+  if (!list) return null;
+  const out = [], seen = new Set();
+  for (const item of list) {
+    const m = normalizeMemory(item, min, max);
+    if (!m) continue;
+    let id = m.id, k = 2;
+    while (seen.has(id)) id = `${m.id}-${k++}`;
+    m.id = id;
+    seen.add(id);
+    out.push(m);
+  }
+  return out;
+}
+function serializeMemories(list) {
+  return JSON.stringify({ version: 1, memories: Array.isArray(list) ? list : [] }, null, 2);
+}
+function mergeMemories(existing, imported) {
+  const out = Array.isArray(existing) ? existing.slice() : [];
+  for (const m of imported || []) {
+    const idx = out.findIndex((e) => e.id === m.id);
+    if (idx >= 0) out[idx] = m;
+    else out.push(m);
+  }
+  return out;
+}
 function syncNumberPair(rangeEl, numEl) {
   if (!rangeEl || !numEl) return;
   numEl.min = rangeEl.min; numEl.max = rangeEl.max; numEl.step = rangeEl.step; numEl.value = rangeEl.value;
@@ -1024,7 +1068,8 @@ function state() {
   const busy = !!radio.changingBaud || !!radio.changingGpio;
   const usable = connected && !busy;
   updateConnectionControls();
-  for (const control of document.querySelectorAll('aside input,aside select')) control.disabled = !usable;
+  for (const control of document.querySelectorAll('aside input,aside select'))
+    if (!control.hasAttribute('data-memory-ui')) control.disabled = !usable;
   updateCaptureModeControls(usable);
   updateRateAndFftOptions();
   updateGainAndBandwidthControls(usable);
@@ -2027,6 +2072,146 @@ if ($('sonifyVolume')) $('sonifyVolume').oninput = (e) => setSonifyVolume(e.targ
 if ($('sonifyVolumeNum')) $('sonifyVolumeNum').oninput = (e) => { if (e.target.checkValidity()) setSonifyVolume(e.target.value); };
 if ($('sonifyMute')) $('sonifyMute').onclick = () => { sonify.muted = !sonify.muted; syncSonifyUi(); if (sonify.enabled) sonifyUpdateFromSpectrum((latest && latest.spectrum) || null); else sonifyApply(0, 440); };
 syncSonifyUi();
+
+// ---- frequency memories ---------------------------------------------------
+let memories = [];
+let memoriesEditingId = null;
+function loadMemories() {
+  try { memories = parseMemories(localStorage.getItem(MEMORIES_KEY)) || []; }
+  catch (e) { memories = []; }
+}
+function saveMemories() {
+  try { localStorage.setItem(MEMORIES_KEY, serializeMemories(memories)); } catch (e) {}
+}
+function renderMemories() {
+  const list = $('memoryList');
+  if (!list) return;
+  list.replaceChildren();
+  const count = $('memoryCount');
+  if (count) count.textContent = String(memories.length);
+  for (const m of memories) {
+    const row = document.createElement('div');
+    row.className = 'memory-row';
+    if (memoriesEditingId === m.id) {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 40;
+      input.value = m.label;
+      input.setAttribute('aria-label', 'Rename memory');
+      input.onkeydown = (e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { memoriesEditingId = null; renderMemories(); } };
+      const commit = () => {
+        const label = input.value.trim().slice(0, 40);
+        if (label) { m.label = label; saveMemories(); }
+        memoriesEditingId = null;
+        renderMemories();
+      };
+      const ok = document.createElement('button');
+      ok.type = 'button'; ok.textContent = 'Save'; ok.onclick = commit;
+      const cancel = document.createElement('button');
+      cancel.type = 'button'; cancel.textContent = 'Cancel';
+      cancel.onclick = () => { memoriesEditingId = null; renderMemories(); };
+      row.append(input, ok, cancel);
+      list.append(row);
+      input.focus();
+      input.select();
+      continue;
+    }
+    const tune = document.createElement('button');
+    tune.type = 'button';
+    tune.className = 'memory-tune';
+    tune.textContent = m.label;
+    const meta = document.createElement('small');
+    meta.textContent = `${m.frequency} MHz · ${(m.rate / 1e6).toFixed(0)} MHz span · ${m.bandwidth ? `${m.bandwidth} MHz LPF` : 'LPF open'} · ${m.gainMode === 'MANUAL' ? `gain ${m.gain}` : 'AGC'}`;
+    tune.append(meta);
+    tune.onclick = () => recallMemory(m.id);
+    const rename = document.createElement('button');
+    rename.type = 'button'; rename.textContent = 'Rename';
+    rename.onclick = () => { memoriesEditingId = m.id; renderMemories(); };
+    const del = document.createElement('button');
+    del.type = 'button'; del.textContent = 'Delete';
+    del.onclick = () => {
+      memories = memories.filter((x) => x.id !== m.id);
+      if (memoriesEditingId === m.id) memoriesEditingId = null;
+      saveMemories();
+      renderMemories();
+    };
+    row.append(tune, rename, del);
+    list.append(row);
+  }
+}
+function saveMemory() {
+  const tuning = radio.frequencyInput();
+  const label = ($('memoryLabel') && $('memoryLabel').value.trim()) || `${tuneFrequency} MHz`;
+  const m = normalizeMemory(
+    {
+      label,
+      frequency: tuneFrequency,
+      rate: Number($('rate').value),
+      bandwidth: analogBandwidth,
+      gainMode,
+      gain: Number($('gain').value),
+    },
+    tuning.min,
+    tuning.max,
+  );
+  memories.push(m);
+  saveMemories();
+  if ($('memoryLabel')) $('memoryLabel').value = '';
+  renderMemories();
+  if ($('memoryNote')) $('memoryNote').textContent = `Saved "${m.label}" · ${m.frequency} MHz`;
+}
+function recallMemory(id) {
+  const m = memories.find((x) => x.id === id);
+  if (!m) return;
+  const tuning = radio.frequencyInput();
+  const rateOption = Array.from($('rate').options).find((o) => Number(o.value) === m.rate && !o.disabled);
+  if (rateOption) $('rate').value = rateOption.value;
+  if (radio.bandwidthRange) {
+    analogBandwidth = clamp(m.bandwidth, radio.bandwidthRange[0], radio.bandwidthRange[1]);
+    if ($('bandwidth')) $('bandwidth').value = String(analogBandwidth);
+  }
+  if (radio.hasGain) {
+    gainMode = m.gainMode === 'MANUAL' || !radio.hasHardwareAgc ? 'MANUAL' : 'HARDWARE';
+    $('gain').value = clamp(m.gain, radio.gainMin, radio.gainMax);
+    syncNumberPair($('gain'), $('gainNum'));
+  }
+  syncGainDisplay();
+  if (typeof pano !== 'undefined' && pano.active) exitPanorama();
+  state();
+  clear();
+  setTuneFrequency(normalizeTuneMHz(m.frequency, tuning.min, tuning.max));
+  if ($('memoryNote')) $('memoryNote').textContent = `Recalled "${m.label}" · ${m.frequency} MHz`;
+}
+if ($('memorySave')) $('memorySave').onclick = saveMemory;
+if ($('memoryLabel')) $('memoryLabel').onkeydown = (e) => { if (e.key === 'Enter') saveMemory(); };
+if ($('memoryExport')) $('memoryExport').onclick = () => {
+  const blob = new Blob([serializeMemories(memories)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'esp-sdr-memories.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+if ($('memoryImport') && $('memoryImportFile')) {
+  $('memoryImport').onclick = () => $('memoryImportFile').click();
+  $('memoryImportFile').onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const parsed = parseMemories(await file.text());
+    if (!parsed) {
+      if ($('memoryNote')) $('memoryNote').textContent = 'Import failed: not a valid memories JSON file.';
+    } else {
+      memories = mergeMemories(memories, parsed);
+      saveMemories();
+      renderMemories();
+      if ($('memoryNote')) $('memoryNote').textContent = `Imported ${parsed.length} memorie${parsed.length === 1 ? '' : 's'}.`;
+    }
+    e.target.value = '';
+  };
+}
+loadMemories();
+renderMemories();
 
 // ---- panorama (sweep) -----------------------------------------------------
 // The stitched sweep covers [start, stop] MHz; axis, grid, markers, cursor and

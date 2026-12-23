@@ -72,7 +72,7 @@ for (const failure of ['validation', 'device rejection', 'disconnect'])
         });
       return elements.get(id);
     };
-    const controls = [{}],
+    const controls = [{ hasAttribute: () => false }],
       presets = [{ dataset: { freq: '2412' } }, { dataset: { freq: '5500' } }];
     const document = { querySelectorAll: (s) => (s === '[data-freq]' ? presets : controls) };
     let frames = 0,
