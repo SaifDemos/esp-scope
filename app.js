@@ -128,6 +128,11 @@ function stitchPanorama(captures, start, stop, bins) {
 function panoramaFrequencyAt(frac, start, stop) {
   return start + clamp(Number(frac) || 0, 0, 1) * (stop - start);
 }
+// Axis/grid/header display config for a stitched sweep in Hz.
+function panoramaDisplayRange(start, stop) {
+  const lo = Number(start), hi = Number(stop);
+  return { frequency: (lo + hi) / 2, rate: (hi - lo) * 1e6 };
+}
 
 const sonify = {
   ctx: null,
@@ -310,6 +315,9 @@ const pano = {
   coverage: null,
   elapsedMs: 0,
   gaps: 0,
+  snapshots: 1,
+  combine: 'avg',
+  settleMs: 150,
   saved: null,
 };
 const spec = $('spectrum'),
@@ -451,6 +459,7 @@ for (const el of [spec, water, $('axisCanvas')]) {
   el.addEventListener(
     'wheel',
     (e) => {
+      if (typeof pano !== 'undefined' && pano.active) return;
       clearTimeout(tuneClick);
       e.preventDefault();
       const f = viewFrac(e.clientX, el),
@@ -462,9 +471,11 @@ for (const el of [spec, water, $('axisCanvas')]) {
   );
   el.addEventListener('mousedown', (e) => {
     clearTimeout(tuneClick);
-    if (e.button === 0) drag = { x: e.clientX, a: view.a, b: view.b, el, moved: false };
+    if (e.button === 0 && !(typeof pano !== 'undefined' && pano.active))
+      drag = { x: e.clientX, a: view.a, b: view.b, el, moved: false };
   });
   el.addEventListener('dblclick', (e) => {
+    if (typeof pano !== 'undefined' && pano.active) return;
     clearTimeout(tuneClick);
     e.preventDefault();
     setView(0, 1);
@@ -559,7 +570,8 @@ function drawAxis(c) {
     g.fill();
   };
   mark(c.frequency, '#e0a040');
-  if (tuneFrequency !== c.frequency) mark(tuneFrequency, '#37c964');
+  if (!(typeof pano !== 'undefined' && pano.active) && tuneFrequency !== c.frequency)
+    mark(tuneFrequency, '#37c964');
 }
 // ---- 0 Hz handling / offset LO ---------------------------------------------
 try {
@@ -650,23 +662,26 @@ function fmtHz(hz) {
         ? (hz / 1e3).toFixed(1) + ' kHz'
         : hz.toFixed(0) + ' Hz';
 }
-function measBar(c) {
-  const spec = connected && spectrumMode,
-    n = spec ? specConfig().fft : c.fft,
+function measBar(c, opts) {
+  const p = opts || {},
+    isPano = typeof pano !== 'undefined' && pano.active,
+    spec = connected && spectrumMode && !isPano,
+    n = p.fft || (spec ? specConfig().fft : c.fft),
     center = c.frequency * 1e6,
     span = c.rate;
-  // Hann window: 3 dB bandwidth 1.44 bins
-  const rbw = (1.44 * c.rate) / n,
+  // Hann window: 3 dB bandwidth 1.44 bins; in panorama the RBW is set by the
+  // capture rate, while Start/Center/Stop/Span describe the stitched sweep.
+  const rbw = (1.44 * (p.captureRate || c.rate)) / n,
     top = Number($('floor').value) + Number($('range').value),
     div = Number($('range').value) / 4;
-  const det = spec ? ($('specDetector').value === 'max' ? 'max-hold' : 'average') : 'average';
-  const acq = spec
+  const det = p.det || (spec ? ($('specDetector').value === 'max' ? 'max-hold' : 'average') : 'average');
+  const acq = p.acq || (spec
     ? specLast
       ? `${((specLast.pairs / c.rate) * 1e3).toFixed(2)} ms · ${specLast.ffts} FFT · ${radio.spectrumContinuous(Number($('rate').value), Number($('fft').value)) ? 'continuous capture' : 'snapshot'}`
       : '—'
     : latest?.samples
       ? `${((latest.samples / c.rate) * 1e3).toFixed(3)} ms burst`
-      : '—';
+      : '—');
   const item = (k, v) => `<span>${k} <b style="color:#e8eef0;font-weight:600">${v}</b></span>`;
   $('meas').innerHTML = [
     item('Start', fmtHz(center - span / 2)),
@@ -679,14 +694,15 @@ function measBar(c) {
     item('Div', `${div} dB`),
     item('Det', det),
     item('Acq', acq),
-    item('Mode', spec ? 'SPEC on-chip' : 'burst IQ'),
+    item('Mode', p.mode || (spec ? 'SPEC on-chip' : 'burst IQ')),
   ].join('');
 }
 function labels(f) {
   tuningWarning();
-  const c = f || config();
+  const isPano = typeof pano !== 'undefined' && pano.active;
+  const c = isPano ? panoDisplayConfig() : f || config();
   drawAxis(c);
-  measBar(c);
+  measBar(c, isPano ? panoMeasOptions() : undefined);
 }
 function drawPanoTrace(values, floor, range) {
   if (!values) return;
@@ -718,16 +734,12 @@ function draw() {
   sc.lineWidth = d;
   sc.font = `${14 * d}px Carlito,sans-serif`;
   drawLevelGrid(w, h, d, floor, range);
-  if (typeof pano !== 'undefined' && pano.active) {
-    const c = panoConfig();
-    const savedView = view;
-    view = { a: 0, b: 1 };
-    drawFrequencyGrid(w, h, d, c);
-    view = savedView;
+  const isPano = typeof pano !== 'undefined' && pano.active;
+  drawFrequencyGrid(w, h, d, isPano ? panoDisplayConfig() : latest || config());
+  if (isPano) {
     if (pano.spectrum) drawPanoTrace(pano.spectrum, floor, range);
     return;
   }
-  drawFrequencyGrid(w, h, d);
   if ($('hold').checked) drawTrace(maximum, '#e6b969', false, floor, range);
   drawTrace(trace, '#37c964', true, floor, range);
 }
@@ -1510,17 +1522,19 @@ $('hold').onchange = () => {
   draw();
 };
 function cursorReadout(e, el) {
-  const c = latest || config();
+  const isPano = typeof pano !== 'undefined' && pano.active;
+  const c = isPano ? panoDisplayConfig() : latest || config();
   if (!c || !c.rate) return;
   const x = viewFrac(e.clientX, el);
   const freqMhz = (c.frequency * 1e6 + (x - 0.5) * c.rate) / 1e6;
+  const spectrum = isPano ? pano.spectrum : latest && latest.spectrum;
   let level = '';
-  if (latest && latest.spectrum && latest.spectrum.length) {
-    const i = Math.max(0, Math.min(latest.spectrum.length - 1, Math.floor(x * latest.spectrum.length)));
-    level = ` · ${latest.spectrum[i].toFixed(1)} dBFS`;
+  if (spectrum && spectrum.length) {
+    const i = Math.max(0, Math.min(spectrum.length - 1, Math.floor(x * spectrum.length)));
+    level = Number.isFinite(spectrum[i]) ? ` · ${spectrum[i].toFixed(1)} dBFS` : ' · gap';
     sonify.cursorFrac = clamp(x, 0, 1);
-    sonify.cursorDbfs = latest.spectrum[i];
-    if (sonify.enabled && sonify.mode === 'cursor') sonifyUpdateFromSpectrum(latest.spectrum);
+    sonify.cursorDbfs = spectrum[i];
+    if (sonify.enabled && sonify.mode === 'cursor') sonifyUpdateFromSpectrum(spectrum);
   } else {
     sonify.cursorFrac = clamp(x, 0, 1);
   }
@@ -1927,6 +1941,21 @@ if ($('sonifyMute')) $('sonifyMute').onclick = () => { sonify.muted = !sonify.mu
 syncSonifyUi();
 
 // ---- panorama (sweep) -----------------------------------------------------
+// The stitched sweep covers [start, stop] MHz; axis, grid, markers, cursor and
+// Start/Center/Stop readouts all use this, not the last tune or capture span.
+function panoDisplayConfig() {
+  return panoramaDisplayRange(pano.start, pano.stop);
+}
+function panoMeasOptions() {
+  return {
+    pano: true,
+    captureRate: Number($('rate').value),
+    fft: pano.bins,
+    det: pano.snapshots > 1 ? (pano.combine === 'max' ? 'max of snapshots' : 'avg of snapshots') : 'single snapshot',
+    acq: `${pano.snapshots} snapshot${pano.snapshots === 1 ? '' : 's'} / step · ${pano.settleMs} ms settle`,
+    mode: 'panorama',
+  };
+}
 function panoConfig() {
   return {
     frequency: (pano.start + pano.stop) / 2,
@@ -1952,8 +1981,7 @@ function updatePanoramaControls(usable) {
   }
 }
 function panoRender(stitched, step, total) {
-  const c = panoConfig();
-  labels(c);
+  labels();
   draw();
   redrawWater();
   const done = step + 1;
@@ -2008,6 +2036,7 @@ async function runPanorama() {
   paused = true;
   await loopDone;
   pano.saved = { tuneFrequency, view, trace, maximum, latest, waterHist, key };
+  view = { a: 0, b: 1 };
   pano.active = true;
   pano.running = true;
   pano.cancel = false;

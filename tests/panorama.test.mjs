@@ -15,7 +15,7 @@ function loadFns() {
   vm.runInContext(
     appSource.slice(clampStart, clampEnd) + '\n' +
       appSource.slice(panoStart, panoEnd) + '\n' +
-      'this.clamp=clamp;this.panoramaCenters=panoramaCenters;this.stitchPanorama=stitchPanorama;this.panoramaFrequencyAt=panoramaFrequencyAt;',
+      'this.clamp=clamp;this.panoramaCenters=panoramaCenters;this.stitchPanorama=stitchPanorama;this.panoramaFrequencyAt=panoramaFrequencyAt;this.panoramaDisplayRange=panoramaDisplayRange;',
     ctx,
   );
   return ctx;
@@ -75,4 +75,14 @@ test('panoramaFrequencyAt maps click position to frequency within start/stop', (
   assert.equal(c.panoramaFrequencyAt(1, 2400, 2500), 2500);
   assert.equal(c.panoramaFrequencyAt(-1, 2400, 2500), 2400);
   assert.equal(c.panoramaFrequencyAt(2, 2400, 2500), 2500);
+});
+
+test('panoramaDisplayRange covers the sweep range rather than the capture span', () => {
+  const c = loadFns();
+  const d = c.panoramaDisplayRange(2100, 2200);
+  assert.equal(d.frequency, 2150);
+  assert.equal(d.rate, 100e6);
+  // Axis endpoints from axisTicks formula: center +/- rate/2
+  assert.equal(d.frequency - d.rate / 2e6, 2100);
+  assert.equal(d.frequency + d.rate / 2e6, 2200);
 });
