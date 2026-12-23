@@ -603,7 +603,7 @@ class BurstSerialRadio {
     if (!supported) return;
     await this.command('TRANSPORT?');
     const t = /^TRANSPORT (UART|USB) (\d+)$/.exec(await this.line());
-    if (!t || (t[1] === 'UART' ? Number(t[2]) !== this.baudRate : Number(t[2]) !== 0))
+    if (!t || (t[1] === 'UART' ? !(this.baudRate = Number(t[2])) : Number(t[2]) !== 0))
       throw Error('Invalid serial transport response');
     this.transport = t[1];
     this.supportsBaudChange = this.transport === 'UART';
