@@ -204,7 +204,7 @@ const LTE = (() => {
   }
   const S = mseq([2, 0]),
     C = mseq([3, 0]),
-    Z = mseq([4, 2, 1, 0]);
+    Z = mseq([4, 2, 1, 0]).map((_, n, z) => z[(n + 15) % 31]);
   function sss(n1, n2, subframe) {
     const qp = Math.floor(n1 / 30),
       q = Math.floor((n1 + (qp * (qp + 1)) / 2) / 30),
@@ -423,13 +423,11 @@ const LTE = (() => {
         .map((mode) => ({ mode, ...rankGroups(fine.slice(0, 40), n2, MODES[mode].sss) }))
         .sort((a, b) => b.quality - a.quality);
       if (shift === 0) result.sssGuess = 3 * ranked[0].groups[0] + n2;
-      // SSS ranking first; if that fails, let the MIB checksum test every group.
-      for (const all of [false, true])
-        for (const { mode, groups } of ranked) {
-          const usable = fine.filter((h) => fits(h.x, h.lag, mode)).slice(0, all ? 6 : 30);
+      for (const { mode, groups } of ranked) {
+          const usable = fine.filter((h) => fits(h.x, h.lag, mode)).slice(0, 30);
           const votes = new Map();
           for (const hit of usable) {
-            for (const n1 of all ? groups.slice(6) : groups.slice(0, 6)) {
+            for (const n1 of groups.slice(0, 6)) {
               const pci = 3 * n1 + n2;
               let mib = null;
               for (const d of [0, -350, 350])

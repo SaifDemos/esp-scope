@@ -19,8 +19,14 @@
   async function capture(frequency, rate, bandwidth) {
     if (cancel || !connected || !paused) throw Error('Scan stopped.');
     if (!radio.rxRates.includes(rate)) throw Error(`This receiver has no ${rate / 1e6} MS/s mode.`);
-    const f = await radio.capture({ ...config(), frequency, rate, bits: 8, fft: 1024, bandwidth, gainMode, trigger: { mode: 'free' } });
-    return f.iq;
+    // The viewer shortens bursts after a serial error and keeps them short. Cell
+    // decoding needs full ones, so ask for full length again and drop short bursts.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      radio.captureSamples = null;
+      const f = await radio.capture({ ...config(), frequency, rate, bits: 8, fft: 1024, bandwidth, gainMode, trigger: { mode: 'free' } });
+      if (f.iq.length / 2 >= radio.maxSamples) return f.iq;
+    }
+    throw Error('The serial link keeps damaging full-length bursts. Reconnect the board and try again.');
   }
 
   // Average power spectrum (dB) of a few bursts, lowest frequency first.
