@@ -1589,6 +1589,8 @@ document.addEventListener('keydown', (e) => {
 });
 applySettingsOpen(settingsOpen, false);
 applyWaterfallTheme(waterfallThemeName, false);
+const themeSel = $('waterfallTheme');
+if (themeSel) themeSel.onchange = () => applyWaterfallTheme(themeSel.value, true);
 
 // Start without a click: connect to the remembered port as soon as the page
 // loads and whenever a device is plugged in (only ports this site was granted).
