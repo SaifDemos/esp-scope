@@ -59,6 +59,90 @@ function waterfallPalette(name) {
 }
 let activePalette = waterfallPalette(waterfallThemeName);
 
+// ---- sonification (Web Audio, off by default) ------------------------------
+// Not demodulation: maps spectrum position -> pitch and level -> loudness.
+function sonifyFreqHz(frac, minHz = 180, maxHz = 2200) {
+  const f = clamp(Number(frac) || 0, 0, 1);
+  return minHz * Math.pow(maxHz / minHz, f);
+}
+function sonifyLevel(dbfs, squelchDbfs, floorDbfs = -120) {
+  const d = Number(dbfs);
+  if (!Number.isFinite(d) || d < squelchDbfs) return 0;
+  const denom = Math.max(6, squelchDbfs - floorDbfs);
+  return clamp((d - squelchDbfs) / denom, 0, 1);
+}
+
+const sonify = {
+  ctx: null,
+  osc: null,
+  gain: null,
+  enabled: false,
+  muted: false,
+  mode: (uiPrefs.sonifyMode === 'cursor' ? 'cursor' : 'peak'),
+  squelch: Number.isFinite(Number(uiPrefs.sonifySquelch)) ? clamp(Number(uiPrefs.sonifySquelch), -140, -20) : -90,
+  volume: Number.isFinite(Number(uiPrefs.sonifyVolume)) ? clamp(Number(uiPrefs.sonifyVolume), 0, 100) : 20,
+  cursorFrac: 0.5,
+  cursorDbfs: -140,
+};
+
+function sonifyEnsure() {
+  if (sonify.ctx) return sonify.ctx;
+  const Ctx = (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) || null;
+  if (!Ctx) return null;
+  const ctx = new Ctx();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.value = 440;
+  gain.gain.value = 0.0001;
+  osc.connect(gain).connect(ctx.destination);
+  osc.start();
+  sonify.ctx = ctx;
+  sonify.osc = osc;
+  sonify.gain = gain;
+  return ctx;
+}
+
+async function sonifySetEnabled(on) {
+  sonify.enabled = !!on;
+  saveUiPrefs({ sonifyOn: sonify.enabled });
+  if (!sonify.enabled) { sonifyApply(0, 440); return; }
+  const ctx = sonifyEnsure();
+  if (ctx && ctx.state === 'suspended') {
+    try { await ctx.resume(); } catch (e) {}
+  }
+}
+
+function sonifyApply(level, freqHz) {
+  if (!sonify.gain || !sonify.osc || !sonify.ctx) return;
+  const now = sonify.ctx.currentTime;
+  const vol = sonify.muted ? 0 : (sonify.volume / 100);
+  // gentle loudness curve; keep it quiet
+  const target = clamp(level, 0, 1) * vol * 0.18;
+  const f = clamp(freqHz || 440, 80, 4000);
+  sonify.gain.gain.cancelScheduledValues(now);
+  sonify.gain.gain.setTargetAtTime(Math.max(0.0001, target), now, 0.05);
+  sonify.osc.frequency.cancelScheduledValues(now);
+  sonify.osc.frequency.setTargetAtTime(f, now, 0.06);
+}
+
+function sonifyUpdateFromSpectrum(values) {
+  if (!sonify.enabled || !sonify.ctx) return;
+  if (!values || !values.length) { sonifyApply(0, 440); return; }
+  let frac = sonify.cursorFrac;
+  let dbfs = sonify.cursorDbfs;
+  if (sonify.mode !== 'cursor') {
+    let best = 0;
+    for (let i = 1; i < values.length; i++) if (values[i] > values[best]) best = i;
+    frac = best / Math.max(1, values.length - 1);
+    dbfs = values[best];
+  } else if (latest && latest.spectrum && latest.spectrum.length) {
+    const i = Math.max(0, Math.min(latest.spectrum.length - 1, Math.round(frac * (latest.spectrum.length - 1))));
+    dbfs = latest.spectrum[i];
+  }
+  sonifyApply(sonifyLevel(dbfs, sonify.squelch, Number($('floor').value) || -120), sonifyFreqHz(frac));
+}
+
 function applyWaterfallTheme(name, persist) {
   waterfallThemeName = WATERFALL_THEMES[name] ? name : 'classic';
   activePalette = waterfallPalette(waterfallThemeName);
@@ -611,6 +695,7 @@ function render(f) {
   pushWater([Float32Array.from(f.spectrum)]);
   paintRows([waterHist[0]], 0);
   autoScale(trace);
+  sonifyUpdateFromSpectrum(trace);
   // The Wi-Fi AGC does not back off for strong continuous signals, so say when the ADC clips.
   const clipping = f.clipped > 0.001 ? ' · clipping: lower the gain' : '';
   $('gainStatus').textContent =
@@ -1294,6 +1379,11 @@ function cursorReadout(e, el) {
   if (latest && latest.spectrum && latest.spectrum.length) {
     const i = Math.max(0, Math.min(latest.spectrum.length - 1, Math.floor(x * latest.spectrum.length)));
     level = ` · ${latest.spectrum[i].toFixed(1)} dBFS`;
+    sonify.cursorFrac = clamp(x, 0, 1);
+    sonify.cursorDbfs = latest.spectrum[i];
+    if (sonify.enabled && sonify.mode === 'cursor') sonifyUpdateFromSpectrum(latest.spectrum);
+  } else {
+    sonify.cursorFrac = clamp(x, 0, 1);
   }
   $('cursor').textContent = `${freqMhz.toFixed(5)} MHz${level}`;
 }
@@ -1507,6 +1597,7 @@ function renderSpec(rows) {
   pushWater(newest);
   paintRows(newest, 0);
   autoScale(trace);
+  sonifyUpdateFromSpectrum(trace);
   let peak = 0;
   for (let j = 1; j < nb; j++) if (cur[j] > cur[peak]) peak = j;
   const now = performance.now();
@@ -1662,6 +1753,32 @@ applySettingsOpen(settingsOpen, false);
 applyWaterfallTheme(waterfallThemeName, false);
 const themeSel = $('waterfallTheme');
 if (themeSel) themeSel.onchange = () => applyWaterfallTheme(themeSel.value, true);
+
+// Sonification UI wiring
+function syncSonifyUi() {
+  const on = $('sonifyOn'); if (on) on.checked = sonify.enabled;
+  const mode = $('sonifyMode'); if (mode) mode.value = sonify.mode;
+  const sq = $('sonifySquelch'), sqn = $('sonifySquelchNum'), sqv = $('sonifySquelchValue');
+  if (sq) sq.value = String(sonify.squelch);
+  if (sqn) sqn.value = String(sonify.squelch);
+  if (sqv) sqv.textContent = `${sonify.squelch} dBFS`;
+  const v = $('sonifyVolume'), vn = $('sonifyVolumeNum'), vv = $('sonifyVolumeValue');
+  if (v) v.value = String(sonify.volume);
+  if (vn) vn.value = String(sonify.volume);
+  if (vv) vv.textContent = `${sonify.volume}%`;
+  const m = $('sonifyMute');
+  if (m) { m.setAttribute('aria-pressed', String(sonify.muted)); m.textContent = sonify.muted ? 'Unmute' : 'Mute'; }
+}
+if ($('sonifyOn')) $('sonifyOn').onchange = async (e) => { await sonifySetEnabled(e.target.checked); };
+if ($('sonifyMode')) $('sonifyMode').onchange = (e) => { sonify.mode = e.target.value === 'cursor' ? 'cursor' : 'peak'; saveUiPrefs({ sonifyMode: sonify.mode }); };
+function setSonifySquelch(v) { sonify.squelch = clamp(Math.round(Number(v)), -140, -20); saveUiPrefs({ sonifySquelch: sonify.squelch }); syncSonifyUi(); }
+function setSonifyVolume(v) { sonify.volume = clamp(Math.round(Number(v)), 0, 100); saveUiPrefs({ sonifyVolume: sonify.volume }); syncSonifyUi(); }
+if ($('sonifySquelch')) $('sonifySquelch').oninput = (e) => setSonifySquelch(e.target.value);
+if ($('sonifySquelchNum')) $('sonifySquelchNum').oninput = (e) => { if (e.target.checkValidity()) setSonifySquelch(e.target.value); };
+if ($('sonifyVolume')) $('sonifyVolume').oninput = (e) => setSonifyVolume(e.target.value);
+if ($('sonifyVolumeNum')) $('sonifyVolumeNum').oninput = (e) => { if (e.target.checkValidity()) setSonifyVolume(e.target.value); };
+if ($('sonifyMute')) $('sonifyMute').onclick = () => { sonify.muted = !sonify.muted; syncSonifyUi(); if (sonify.enabled) sonifyUpdateFromSpectrum((latest && latest.spectrum) || null); else sonifyApply(0, 440); };
+syncSonifyUi();
 
 // Start without a click: connect to the remembered port as soon as the page
 // loads and whenever a device is plugged in (only ports this site was granted).

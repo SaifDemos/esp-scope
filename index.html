@@ -214,6 +214,23 @@
         ><label class="check"><input id="hold" type="checkbox" />Max hold</label
         ><label class="check"><input id="autoscale" type="checkbox" />Auto scale</label>
         <div class="actions"><button id="pause" disabled>Pause</button><button id="clear">Clear</button></div>
+        <div class="divider"></div>
+        <div class="eyebrow">Sonification</div>
+        <p class="note sonify-note">Maps spectrum position to pitch and strength to loudness (not radio demodulation). Off by default.</p>
+        <label class="check"><input id="sonifyOn" type="checkbox" />Enable sonification</label>
+        <label
+          >Mode<select id="sonifyMode">
+            <option value="peak" selected>Strongest peak</option>
+            <option value="cursor">Signal under cursor</option>
+          </select></label
+        ><label
+          >Squelch <output id="sonifySquelchValue">-90 dBFS</output
+          ><div class="slider-row"><input id="sonifySquelch" type="range" min="-140" max="-20" step="1" value="-90" /><input id="sonifySquelchNum" type="number" min="-140" max="-20" step="1" value="-90" aria-label="Sonification squelch dBFS" /></div></label
+        ><label
+          >Volume <output id="sonifyVolumeValue">20%</output
+          ><div class="slider-row"><input id="sonifyVolume" type="range" min="0" max="100" step="1" value="20" /><input id="sonifyVolumeNum" type="number" min="0" max="100" step="1" value="20" aria-label="Sonification volume percent" /></div></label
+        >
+        <div class="actions"><button id="sonifyMute" type="button" aria-pressed="false">Mute</button></div>
         <details id="gpioControls" hidden>
           <summary>GPIO</summary>
           <p class="gpio-help">Z: high impedance · 0: low · 1: high</p>
