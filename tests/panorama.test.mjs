@@ -15,7 +15,7 @@ function loadFns() {
   vm.runInContext(
     appSource.slice(clampStart, clampEnd) + '\n' +
       appSource.slice(panoStart, panoEnd) + '\n' +
-      'this.clamp=clamp;this.panoramaCenters=panoramaCenters;this.stitchPanorama=stitchPanorama;this.panoramaFrequencyAt=panoramaFrequencyAt;this.panoramaDisplayRange=panoramaDisplayRange;this.expandPanoRows=expandPanoRows;',
+      'this.clamp=clamp;this.panoramaCenters=panoramaCenters;this.stitchPanorama=stitchPanorama;this.panoramaFrequencyAt=panoramaFrequencyAt;this.panoramaDisplayRange=panoramaDisplayRange;this.expandPanoRows=expandPanoRows;this.panoramaCoreFrac=panoramaCoreFrac;this.combineSpectra=combineSpectra;this.estimatePanorama=estimatePanorama;this.formatSweepTime=formatSweepTime;',
     ctx,
   );
   return ctx;
@@ -100,4 +100,35 @@ test('expandPanoRows repeats each sweep by rowHeight and preserves gaps', () => 
   assert.equal(c.expandPanoRows([{ spectrum: a }], 0, 4).length, 0);
   // accepts plain spectrum rows for older callers
   assert.equal(c.expandPanoRows([a], 2, 2)[1], a);
+});
+
+test('combineSpectra averages in power or takes the max, ignoring NaN bins', () => {
+  const c = loadFns();
+  const a = new Float32Array([-90, -80, -70, NaN, NaN]);
+  const b = new Float32Array([-90, -60, -70, -50, NaN]);
+  const avg = c.combineSpectra([a, b], 'avg');
+  assert.ok(Math.abs(avg[1] - (10 * Math.log10((10 ** -8 + 10 ** -6) / 2))) < 1e-4);
+  assert.equal(avg[0], -90);
+  assert.equal(avg[3], -50, 'one valid snapshot contributes');
+  assert.ok(Number.isNaN(avg[4]));
+  const max = c.combineSpectra([a, b], 'max');
+  assert.deepEqual(Array.from(max).slice(0, 3), [-90, -60, -70]);
+  assert.equal(max[3], -50);
+  assert.equal(c.combineSpectra([], 'avg'), null);
+});
+
+test('estimatePanorama scales steps and time with stepFrac, snapshots and settleMs', () => {
+  const c = loadFns();
+  const small = c.estimatePanorama(2100, 2500, 80, 100, 6000, { stepFrac: 0.25, snapshots: 4, settleMs: 100, perCaptureMs: 20 });
+  const large = c.estimatePanorama(2100, 2500, 80, 100, 6000, { stepFrac: 0.8, snapshots: 1, settleMs: 100, perCaptureMs: 20 });
+  assert.ok(small.steps > large.steps);
+  assert.equal(small.estimatedMs, small.steps * (100 + 4 * 20) + 30);
+  assert.equal(large.estimatedMs, large.steps * (100 + 1 * 20) + 30);
+  assert.ok(c.panoramaCoreFrac(0.8) > 0.8, '0.8 step needs overlap for whole-MHz rounding');
+  assert.equal(c.formatSweepTime(7300), '7.3 s');
+  assert.equal(c.formatSweepTime(75000), '1 min 15 s');
+  const clamped = c.estimatePanorama(2100, 2500, 80, 100, 6000, { stepFrac: 5, snapshots: 99, settleMs: -10 });
+  assert.equal(clamped.stepFrac, 0.8);
+  assert.equal(clamped.snapshots, 20);
+  assert.equal(clamped.settleMs, 0);
 });

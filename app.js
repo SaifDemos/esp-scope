@@ -78,7 +78,12 @@ function sonifyLevel(dbfs, squelchDbfs, floorDbfs = -120) {
 // kept slices overlap slightly, so they tile without seams.
 const PANO_STEP_FRAC = 0.75;
 const PANO_CORE_FRAC = 0.8;
-function panoramaCenters(start, stop, spanMhz, min, max, stepFrac = PANO_STEP_FRAC) {
+function panoramaCoreFrac(stepFrac) {
+  // Keep a little overlap even at 0.8 x span so whole-MHz center rounding
+  // cannot leave seams between stitched slices.
+  return clamp((Number(stepFrac) || PANO_STEP_FRAC) + 0.08, 0.8, 0.95);
+}
+function panoramaCenters(start, stop, spanMhz, min, max, stepFrac = PANO_STEP_FRAC, coreFrac = panoramaCoreFrac(stepFrac)) {
   const a = Math.round(Number(start)),
     b = Math.round(Number(stop));
   if (!Number.isFinite(a) || !Number.isFinite(b) || !(spanMhz > 0)) return [];
@@ -86,7 +91,7 @@ function panoramaCenters(start, stop, spanMhz, min, max, stepFrac = PANO_STEP_FR
     hi = clamp(b, min, max);
   if (hi <= lo) return [];
   const step = Math.max(1, spanMhz * stepFrac),
-    edge = (spanMhz * (1 - PANO_CORE_FRAC)) / 2;
+    edge = (spanMhz * (1 - coreFrac)) / 2;
   const centers = [clamp(Math.round(lo + edge - 0.05 * step), min, max)];
   while (centers.length < 10000) {
     const last = centers[centers.length - 1];
@@ -100,12 +105,12 @@ function panoramaCenters(start, stop, spanMhz, min, max, stepFrac = PANO_STEP_FR
 // Stitch fresh captures onto [start, stop] with `bins` output columns.
 // Captures with fresh:false (or no spectrum) contribute nothing: those columns
 // stay NaN so the renderer shows a visible gap instead of old data.
-function stitchPanorama(captures, start, stop, bins) {
+function stitchPanorama(captures, start, stop, bins, coreFrac = panoramaCoreFrac(PANO_STEP_FRAC)) {
   const out = new Float32Array(bins).fill(NaN),
     coverage = new Uint8Array(bins),
     width = stop - start;
   if (!(width > 0) || !(bins > 0)) return { spectrum: out, coverage };
-  const trim = (1 - PANO_CORE_FRAC) / 2;
+  const trim = (1 - clamp(coreFrac, 0.5, 0.98)) / 2;
   for (const cap of captures) {
     if (!cap || !cap.fresh || !cap.spectrum?.length || !(cap.rate > 0)) continue;
     const n = cap.spectrum.length,
@@ -120,10 +125,54 @@ function stitchPanorama(captures, start, stop, bins) {
         b = Math.min(n - 1, Math.ceil(j));
       const v = a === b ? cap.spectrum[a] : cap.spectrum[a] + (cap.spectrum[b] - cap.spectrum[a]) * (j - a);
       if (!Number.isFinite(v)) continue;
-      if (!coverage[i] || v > out[i]) { out[i] = v; coverage[i] = 1; }
+      // Overlapping cores: average in linear power for 'avg', or take max.
+      if (!coverage[i]) { out[i] = v; coverage[i] = 1; }
+      else if (cap.combine === 'max' || out[i] === undefined) out[i] = Math.max(out[i], v);
+      else out[i] = 10 * Math.log10((10 ** (out[i] / 10) + 10 ** (v / 10)) / 2);
     }
   }
   return { spectrum: out, coverage };
+}
+// Combine several fresh snapshots from one tuned center into one dBFS spectrum.
+function combineSpectra(snapshots, mode) {
+  const list = (snapshots || []).filter((s) => s && s.length);
+  if (!list.length) return null;
+  const n = Math.min(...list.map((s) => s.length)),
+    out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    if (mode === 'max') {
+      let best = -Infinity;
+      for (const s of list) if (Number.isFinite(s[i]) && s[i] > best) best = s[i];
+      out[i] = best;
+    } else {
+      let sum = 0, count = 0;
+      for (const s of list) {
+        const v = s[i];
+        if (Number.isFinite(v)) { sum += 10 ** (v / 10); count++; }
+      }
+      out[i] = count ? 10 * Math.log10(sum / count) : NaN;
+    }
+  }
+  return out;
+}
+function clampSweepNumber(value, min, max, fallback) {
+  const n = Number(value);
+  return clamp(Number.isFinite(n) ? Math.round(n) : fallback, min, max);
+}
+function estimatePanorama(start, stop, spanMhz, min, max, opts = {}) {
+  const stepFrac = clamp(Number(opts.stepFrac) || PANO_STEP_FRAC, 0.25, 0.8),
+    coreFrac = panoramaCoreFrac(stepFrac),
+    centers = panoramaCenters(start, stop, spanMhz, min, max, stepFrac, coreFrac),
+    snapshots = clampSweepNumber(opts.snapshots, 1, 20, 1),
+    settleMs = clampSweepNumber(opts.settleMs, 0, 2000, 150),
+    perCaptureMs = Math.max(0, Number(opts.perCaptureMs) || 10);
+  const estimatedMs = centers.length * (settleMs + snapshots * perCaptureMs) + (centers.length > 1 ? 30 : 0);
+  return { centers, steps: centers.length, stepFrac, coreFrac, snapshots, settleMs, estimatedMs };
+}
+function formatSweepTime(ms) {
+  const total = Math.max(0, Math.round(Number(ms) || 0));
+  if (total < 60000) return `${(total / 1000).toFixed(1)} s`;
+  return `${Math.floor(total / 60000)} min ${String(Math.round((total % 60000) / 1000)).padStart(2, '0')} s`;
 }
 function panoramaFrequencyAt(frac, start, stop) {
   return start + clamp(Number(frac) || 0, 0, 1) * (stop - start);
@@ -269,6 +318,16 @@ function applyRadioProfile() {
   $('gain').value = Math.min(Math.max(40, radio.gainMin), radio.gainMax);
   syncNumberPair($('gain'), $('gainNum'));
   $('gainValue').textContent = `${$('gain').value} / ${radio.gainMax}`;
+  const sg = $('sweepGain');
+  if (sg && typeof pano !== 'undefined') {
+    sg.min = radio.gainMin;
+    sg.max = radio.gainMax;
+    sg.step = radio.gainStep;
+    pano.gain = clamp(pano.gain, radio.gainMin, radio.gainMax);
+    syncNumberPair(sg, $('sweepGainNum'));
+    if ($('sweepGainControl')) $('sweepGainControl').hidden = !radio.hasGain;
+    if (typeof syncSweepUi === 'function') syncSweepUi();
+  }
   if (!radio.hasGain || (!radio.hasHardwareAgc && gainMode === 'HARDWARE')) gainMode = 'MANUAL';
   for (const [id, rates] of [['rate', radio.rxRates]]) {
     for (const o of $(id).options) o.disabled = !rates.includes(Number(o.value));
@@ -338,9 +397,11 @@ const pano = {
   rowHeight: Number.isFinite(Number(uiPrefs.sweepRowHeight))
     ? clamp(Math.round(Number(uiPrefs.sweepRowHeight)), 1, 20)
     : 6,
-  snapshots: 1,
-  combine: 'avg',
-  settleMs: 150,
+  stepFrac: clamp(Number(uiPrefs.sweepStepFrac) || PANO_STEP_FRAC, 0.25, 0.8),
+  snapshots: clampSweepNumber(uiPrefs.sweepSnapshots, 1, 20, 1),
+  combine: uiPrefs.sweepCombine === 'max' ? 'max' : 'avg',
+  settleMs: clampSweepNumber(uiPrefs.sweepSettleMs, 0, 2000, 150),
+  gain: Number.isFinite(Number(uiPrefs.sweepGain)) ? Math.round(Number(uiPrefs.sweepGain)) : 40,
   saved: null,
 };
 const spec = $('spectrum'),
@@ -968,6 +1029,7 @@ function state() {
   updateRateAndFftOptions();
   updateGainAndBandwidthControls(usable);
   if (typeof updatePanoramaControls === 'function') updatePanoramaControls(usable);
+  if (typeof updateSweepEstimate === 'function') updateSweepEstimate();
   for (const id of ['floor', 'range']) { const n = $(id + 'Num'); const r = $(id); if (n && r) n.disabled = r.disabled; }
   try { syncGainDisplay(); } catch (e) {}
   try { syncFloorRangeDisplay(); } catch (e) {}
@@ -1978,7 +2040,7 @@ function panoMeasOptions() {
     captureRate: Number($('rate').value),
     fft: pano.bins,
     det: pano.snapshots > 1 ? (pano.combine === 'max' ? 'max of snapshots' : 'avg of snapshots') : 'single snapshot',
-    acq: `${pano.snapshots} snapshot${pano.snapshots === 1 ? '' : 's'} / step · ${pano.settleMs} ms settle`,
+    acq: `${pano.snapshots} snapshot${pano.snapshots === 1 ? '' : 's'} / step · ${pano.settleMs} ms settle · LPF open${radio.hasGain ? ` · gain ${clamp(pano.gain, radio.gainMin, radio.gainMax)}` : ''}`,
     mode: 'panorama',
   };
 }
@@ -2022,6 +2084,48 @@ function panoRender(stitched, step, total) {
     ? ((pano.start + (stitched.spectrum.indexOf(Math.max(...finite)) / pano.bins) * (pano.stop - pano.start))).toFixed(3)
     : '—';
 }
+// Restore the analog filter, gain mode and gain index captured before a sweep.
+function restoreSweepSettings() {
+  const s = pano.saved;
+  if (!s) return;
+  analogBandwidth = s.analogBandwidth;
+  gainMode = s.gainMode;
+  if ($('bandwidth') && s.bandwidthInput != null) $('bandwidth').value = s.bandwidthInput;
+  if (s.gain != null && $('gain')) $('gain').value = s.gain;
+  syncNumberPair($('gain'), $('gainNum'));
+  syncGainDisplay();
+  state();
+}
+// Open filter and a fixed manual gain keep the sweep response comparable across
+// tuned centers; previous settings are restored by restoreSweepSettings().
+function sweepCaptureConfig() {
+  const c = config();
+  c.bandwidth = 0;
+  if (radio.hasGain) {
+    c.gainMode = 'MANUAL';
+    c.gain = clamp(pano.gain, radio.gainMin, radio.gainMax);
+  }
+  return c;
+}
+function updateSweepEstimate() {
+  const el = $('sweepEstimate');
+  if (!el) return;
+  const tuning = radio.frequencyInput(),
+    startEl = $('sweepStart'),
+    stopEl = $('sweepStop');
+  if (!startEl || !stopEl) return;
+  const a = Number(startEl.value), b = Number(stopEl.value);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) {
+    el.textContent = 'Set a stop frequency above start.';
+    return;
+  }
+  const est = estimatePanorama(a, b, Number($('rate').value) / 1e6, tuning.min, tuning.max, {
+    stepFrac: pano.stepFrac,
+    snapshots: pano.snapshots,
+    settleMs: pano.settleMs,
+  });
+  el.textContent = `Estimated: ${est.steps} step${est.steps === 1 ? '' : 's'} · ${pano.snapshots} snapshot${pano.snapshots === 1 ? '' : 's'}/step · ${est.estimatedMs < 1000 ? `${est.estimatedMs} ms` : formatSweepTime(est.estimatedMs)}`;
+}
 function exitPanorama(freq) {
   if (!pano.active) return;
   const saved = pano.saved;
@@ -2039,6 +2143,7 @@ function exitPanorama(freq) {
     waterHist = saved.waterHist;
     key = saved.key;
   }
+  restoreSweepSettings();
   paused = false;
   if (freq != null) setTuneFrequency(freq);
   panoStatus(freq != null ? `Closed panorama; tuned to ${Math.round(freq)} MHz.` : 'Panorama closed.');
@@ -2059,11 +2164,31 @@ async function runPanorama() {
   startEl.value = String(start);
   stopEl.value = String(stop);
   const spanMhz = Number($('rate').value) / 1e6;
-  const centers = panoramaCenters(start, stop, spanMhz, tuning.min, tuning.max);
+  const est = estimatePanorama(start, stop, spanMhz, tuning.min, tuning.max, {
+    stepFrac: pano.stepFrac,
+    snapshots: pano.snapshots,
+    settleMs: pano.settleMs,
+  });
+  const centers = est.centers,
+    coreFrac = est.coreFrac,
+    snapshots = est.snapshots,
+    settleMs = est.settleMs;
   if (!centers.length) return;
   paused = true;
   await loopDone;
-  pano.saved = { tuneFrequency, view, trace, maximum, latest, waterHist, key };
+  pano.saved = {
+    tuneFrequency,
+    view,
+    trace,
+    maximum,
+    latest,
+    waterHist,
+    key,
+    analogBandwidth,
+    gainMode,
+    bandwidthInput: $('bandwidth') ? $('bandwidth').value : null,
+    gain: $('gain') ? $('gain').value : null,
+  };
   view = { a: 0, b: 1 };
   pano.active = true;
   pano.running = true;
@@ -2085,6 +2210,9 @@ async function runPanorama() {
   let lastSeq = radio.sequence;
   let aborted = false;
   error('');
+  panoStatus(
+    `Starting ${est.steps} steps · ${snapshots} snapshot${snapshots === 1 ? '' : 's'}/step (${pano.combine}) · est. ${formatSweepTime(est.estimatedMs)}…`,
+  );
   state();
   const allStart = performance.now();
   do {
@@ -2096,25 +2224,27 @@ async function runPanorama() {
     panoStatus(`Sweep ${pano.sweepCount}${pano.repeat ? ' (repeat)' : ''} 0/${centers.length} · starting…`);
     for (let idx = 0; idx < centers.length && !pano.cancel; idx++) {
       const center = centers[idx];
-      const c = { ...config(), frequency: center };
-      let fresh = null;
+      const c = { ...sweepCaptureConfig(), frequency: center };
+      const taken = [];
       try {
         if (!connected || radio.failed) throw radio.failed || Error('Disconnected');
         // Retune first and let the synthesizer/front end settle before capturing.
         await radio.run(() => radio.tune(center, c.bandwidth || 0));
-        await new Promise((r) => setTimeout(r, pano.settleMs));
-        const f = await (await api('frame', c)).json();
-        // Discard stale frames: must be a new capture at the requested center/settings.
-        if (
-          f &&
-          f.frequency === center &&
-          f.rate === c.rate &&
-          f.fft === c.fft &&
-          f.sequence > lastSeq &&
-          f.crc_ok !== false
-        ) {
-          fresh = f;
-          lastSeq = f.sequence;
+        await new Promise((r) => setTimeout(r, settleMs));
+        for (let s = 0; s < snapshots && !pano.cancel; s++) {
+          const f = await (await api('frame', c)).json();
+          // Discard stale frames: must be a new capture at the requested center/settings.
+          if (
+            f &&
+            f.frequency === center &&
+            f.rate === c.rate &&
+            f.fft === c.fft &&
+            f.sequence > lastSeq &&
+            f.crc_ok !== false
+          ) {
+            lastSeq = f.sequence;
+            taken.push(Float32Array.from(f.spectrum));
+          }
         }
       } catch (e) {
         if (radio.failed) {
@@ -2124,23 +2254,26 @@ async function runPanorama() {
           aborted = true;
           error(e, true);
           panoStatus(`Sweep aborted: ${e?.message || e}`);
+          restoreSweepSettings();
           state();
           return;
         }
         // A failed tune or missing fresh capture becomes a visible gap, never old data.
       }
+      const spectrum = combineSpectra(taken, pano.combine);
       const cap = {
         centerMHz: center,
         rate: c.rate,
-        spectrum: fresh ? Float32Array.from(fresh.spectrum) : null,
-        fresh: !!fresh,
+        spectrum,
+        combine: pano.combine,
+        fresh: !!spectrum,
       };
       pano.captures.push(cap);
-      stitched = stitchPanorama(pano.captures, start, stop, pano.bins);
+      stitched = stitchPanorama(pano.captures, start, stop, pano.bins, coreFrac);
       pano.current = stitched.spectrum;
       pano.spectrum = stitched.spectrum;
       pano.coverage = stitched.coverage;
-      if (!fresh) pano.gaps++;
+      if (!spectrum) pano.gaps++;
       pano.elapsedMs = performance.now() - t0;
       panoRender(stitched, idx, centers.length);
       await new Promise((r) => setTimeout(r, 0));
@@ -2171,6 +2304,7 @@ async function runPanorama() {
   const stopped = pano.cancel;
   pano.running = false;
   pano.cancel = false;
+  if (!aborted) restoreSweepSettings();
   if (stopped && !aborted)
     panoStatus(
       `Stopped: ${start}–${stop} MHz · ${pano.sweepCount} sweep${pano.sweepCount === 1 ? '' : 's'} · ${((performance.now() - allStart) / 1000).toFixed(1)} s` +
@@ -2185,6 +2319,16 @@ function syncSweepUi() {
   if (r) r.value = String(pano.rowHeight);
   if (n) n.value = String(pano.rowHeight);
   if (o) o.textContent = `${pano.rowHeight} px`;
+  const sf = $('sweepStepFrac'), sfn = $('sweepStepFracNum'), sfo = $('sweepStepFracValue');
+  if (sf) sf.value = String(pano.stepFrac);
+  if (sfn) sfn.value = String(pano.stepFrac);
+  if (sfo) sfo.textContent = `${pano.stepFrac.toFixed(2)} × span`;
+  if ($('sweepSnapshots')) $('sweepSnapshots').value = String(pano.snapshots);
+  if ($('sweepCombine')) $('sweepCombine').value = pano.combine;
+  if ($('sweepSettle')) $('sweepSettle').value = String(pano.settleMs);
+  if ($('sweepGain')) syncNumberPair($('sweepGain'), $('sweepGainNum'));
+  if ($('sweepGainValue')) $('sweepGainValue').textContent = String(clamp(pano.gain, radio.gainMin, radio.gainMax));
+  updateSweepEstimate();
 }
 function setSweepRowHeight(v) {
   const h = clamp(Math.round(Number(v)), 1, 20);
@@ -2198,6 +2342,12 @@ function setSweepRowHeight(v) {
     redrawWater();
   }
 }
+function setSweepSetting(key, value, preference, min, max, fallback) {
+  const n = clampSweepNumber(value, min, max, fallback);
+  pano[key] = n;
+  saveUiPrefs({ [preference]: n });
+  syncSweepUi();
+}
 if ($('sweepRepeat')) $('sweepRepeat').onchange = (e) => {
   pano.repeat = e.target.checked;
   saveUiPrefs({ sweepRepeat: pano.repeat });
@@ -2206,6 +2356,38 @@ if ($('sweepRowHeight')) $('sweepRowHeight').oninput = (e) => setSweepRowHeight(
 if ($('sweepRowHeightNum')) $('sweepRowHeightNum').oninput = (e) => {
   if (e.target.checkValidity()) setSweepRowHeight(e.target.value);
 };
+if ($('sweepStepFrac')) $('sweepStepFrac').oninput = (e) => {
+  const v = clamp(Number(e.target.value) || PANO_STEP_FRAC, 0.25, 0.8);
+  pano.stepFrac = v;
+  saveUiPrefs({ sweepStepFrac: v });
+  syncSweepUi();
+};
+if ($('sweepStepFracNum')) $('sweepStepFracNum').oninput = (e) => {
+  if (!e.target.checkValidity()) return;
+  const v = clamp(Number(e.target.value) || PANO_STEP_FRAC, 0.25, 0.8);
+  pano.stepFrac = v;
+  saveUiPrefs({ sweepStepFrac: v });
+  syncSweepUi();
+};
+if ($('sweepSnapshots')) $('sweepSnapshots').oninput = (e) => {
+  if (e.target.checkValidity()) setSweepSetting('snapshots', e.target.value, 'sweepSnapshots', 1, 20, 1);
+};
+if ($('sweepCombine')) $('sweepCombine').onchange = (e) => {
+  pano.combine = e.target.value === 'max' ? 'max' : 'avg';
+  saveUiPrefs({ sweepCombine: pano.combine });
+  syncSweepUi();
+};
+if ($('sweepSettle')) $('sweepSettle').oninput = (e) => {
+  if (e.target.checkValidity()) setSweepSetting('settleMs', e.target.value, 'sweepSettleMs', 0, 2000, 150);
+};
+if ($('sweepGain')) $('sweepGain').oninput = (e) => setSweepSetting('gain', e.target.value, 'sweepGain', radio.gainMin, radio.gainMax, 40);
+if ($('sweepGainNum')) $('sweepGainNum').oninput = (e) => {
+  if (e.target.checkValidity()) setSweepSetting('gain', e.target.value, 'sweepGain', radio.gainMin, radio.gainMax, 40);
+};
+for (const id of ['sweepStart', 'sweepStop', 'rate']) {
+  const el = $(id);
+  if (el) el.addEventListener('change', () => updateSweepEstimate());
+}
 if ($('sweepGo')) $('sweepGo').onclick = () => runPanorama();
 if ($('sweepStopBtn')) $('sweepStopBtn').onclick = () => {
   if (pano.running) { pano.cancel = true; panoStatus('Stopping sweep…'); }

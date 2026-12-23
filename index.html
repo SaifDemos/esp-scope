@@ -238,6 +238,27 @@
           <label>Start <span>MHz</span><input id="sweepStart" type="number" min="100" max="6000" step="1" value="2400" /></label>
           <label>Stop <span>MHz</span><input id="sweepStop" type="number" min="100" max="6000" step="1" value="2484" /></label>
         </div>
+        <label
+          >Step size <output id="sweepStepFracValue">0.75 × span</output
+          ><div class="slider-row"><input id="sweepStepFrac" type="range" min="0.25" max="0.8" step="0.05" value="0.75" /><input id="sweepStepFracNum" type="number" min="0.25" max="0.8" step="0.05" value="0.75" aria-label="Sweep step size as fraction of span" /></div></label
+        ><div class="pair">
+          <label>Snapshots / step <span>1–20</span><input id="sweepSnapshots" type="number" min="1" max="20" step="1" value="1" /></label>
+          <label
+            >Combine<select id="sweepCombine">
+              <option value="avg" selected>Average</option>
+              <option value="max">Max</option>
+            </select></label
+          >
+        </div>
+        <label
+          >Settle after retune <span>ms</span
+          ><input id="sweepSettle" type="number" min="0" max="2000" step="10" value="150" /></label
+        >
+        <label id="sweepGainControl"
+          >Fixed sweep gain <output id="sweepGainValue">40</output
+          ><div class="slider-row"><input id="sweepGain" type="range" min="0" max="0" step="1" value="40" /><input id="sweepGainNum" type="number" min="0" max="0" step="1" value="40" aria-label="Fixed gain index during sweep" /></div></label
+        >
+        <p id="sweepEstimate" class="note">Panorama idle.</p>
         <label class="check"><input id="sweepRepeat" type="checkbox" />Repeat (continuous sweeping)</label>
         <label
           >Waterfall row height <output id="sweepRowHeightValue">6 px</output
