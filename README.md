@@ -34,8 +34,12 @@ firmware installer come from ESP-WebSDR.
 - The ESP-SDR firmware on the board. **Flash Firmware…** in the connect menu
   installs it.
 
-**Original CP2102 adapters** top out near 1 Mbaud, while the packaged firmware
-starts at 2 Mbaud. Those boards need ESP-SDR built for a 1 Mbaud UART rate.
+## Old CP2102 adapter?
+
+If your classic ESP32 shows **SDR synchronization failed** or **Invalid serial
+transport response**, its adapter is probably an original CP2102, which cannot
+run at 2 Mbaud. Flash the [1 Mbaud firmware](firmware-1mbaud/) instead of the
+packaged one.
 
 Tested on a classic ESP32 (38-pin, CP2102). The cell scan records short separate
 bursts, so it takes minutes, especially on TDD. Parts of this code are

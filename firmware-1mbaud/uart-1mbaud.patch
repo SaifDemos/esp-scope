@@ -1,0 +1,10 @@
+diff --git a/sdkconfig.defaults.esp32 b/sdkconfig.defaults.esp32
+index 54ae75b..b9fa635 100644
+--- a/sdkconfig.defaults.esp32
++++ b/sdkconfig.defaults.esp32
+@@ -15,4 +15,4 @@ CONFIG_FREERTOS_UNICORE=y
+ # CONFIG_ESP_WIFI_AMPDU_RX_ENABLED is not set
+ 
+ CONFIG_ESP_SDR_UART_ENABLED=y
+-CONFIG_ESP_SDR_UART_BAUD=2000000
++CONFIG_ESP_SDR_UART_BAUD=1000000
