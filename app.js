@@ -368,6 +368,7 @@ function applyRadioProfile() {
     sg.max = radio.gainMax;
     sg.step = radio.gainStep;
     pano.gain = clamp(pano.gain, radio.gainMin, radio.gainMax);
+    sg.value = String(pano.gain);
     syncNumberPair(sg, $('sweepGainNum'));
     if ($('sweepGainControl')) $('sweepGainControl').hidden = !radio.hasGain;
     if (typeof syncSweepUi === 'function') syncSweepUi();
@@ -869,10 +870,12 @@ function draw() {
   drawFrequencyGrid(w, h, d, isPano ? panoDisplayConfig() : latest || config());
   if (isPano) {
     if (pano.spectrum) drawPanoTrace(pano.spectrum, floor, range);
+    refreshReadout();
     return;
   }
   if ($('hold').checked) drawTrace(maximum, '#e6b969', false, floor, range);
   drawTrace(trace, '#37c964', true, floor, range);
+  refreshReadout();
 }
 // Horizontal lines with dB labels.
 function drawLevelGrid(w, h, d, floor, range) {
@@ -1654,12 +1657,22 @@ $('hold').onchange = () => {
   maximum = null;
   draw();
 };
+// MHz at view position x (0..1 across the received span), or null when the tune
+// is not usable yet, e.g. a half-typed frequency before the first frame.
+function readoutFrequency(c, x) {
+  if (!c || !c.rate || !(c.frequency >= 100)) return null;
+  return (c.frequency * 1e6 + (x - 0.5) * c.rate) / 1e6;
+}
 function cursorReadout(e, el) {
   const isPano = typeof pano !== 'undefined' && pano.active;
   const c = isPano ? panoDisplayConfig() : latest || config();
   if (!c || !c.rate) return;
   const x = viewFrac(e.clientX, el);
-  const freqMhz = (c.frequency * 1e6 + (x - 0.5) * c.rate) / 1e6;
+  const freqMhz = readoutFrequency(c, x);
+  if (freqMhz === null) {
+    $('cursor').textContent = '';
+    return;
+  }
   const spectrum = isPano ? pano.spectrum : latest && latest.spectrum;
   let level = '';
   if (spectrum && spectrum.length) {
@@ -1673,10 +1686,27 @@ function cursorReadout(e, el) {
   }
   $('cursor').textContent = `${freqMhz.toFixed(5)} MHz${level}`;
 }
-spec.onmousemove = (e) => cursorReadout(e, spec);
-water.onmousemove = (e) => cursorReadout(e, water);
-spec.onmouseleave = () => { if (!latest) $('cursor').textContent = ''; };
-water.onmouseleave = () => { if (!latest) $('cursor').textContent = ''; };
+// Remember where the pointer rests so that new frames, retunes and zooming
+// recompute the readout instead of leaving an old value on screen.
+let pointer = null;
+function refreshReadout() {
+  if (pointer) cursorReadout(pointer, pointer.el);
+}
+function trackPointer(e, el) {
+  pointer = { clientX: e.clientX, el };
+  refreshReadout();
+}
+function leavePlot() {
+  pointer = null;
+  $('cursor').textContent =
+    typeof pano !== 'undefined' && pano.active
+      ? `${pano.start.toFixed(3)} – ${pano.stop.toFixed(3)} MHz · click a signal to return`
+      : '';
+}
+spec.onmousemove = (e) => trackPointer(e, spec);
+water.onmousemove = (e) => trackPointer(e, water);
+spec.onmouseleave = leavePlot;
+water.onmouseleave = leavePlot;
 function queueTune(e, el) {
   if (typeof pano !== 'undefined' && pano.active) {
     if (e.detail > 1) return;
@@ -2262,7 +2292,8 @@ function panoRender(stitched, step, total) {
     `Sweep ${pano.sweepCount}${pano.repeat ? ' (repeat)' : ''} · ${done}/${total} · ${pano.centers[step]} MHz · ${(pano.elapsedMs / 1000).toFixed(1)} s` +
       (pano.gaps ? ` · ${pano.gaps} gap${pano.gaps === 1 ? '' : 's'}` : ''),
   );
-  $('cursor').textContent = `${pano.start.toFixed(3)} – ${pano.stop.toFixed(3)} MHz · click a signal to return`;
+  if (!pointer)
+    $('cursor').textContent = `${pano.start.toFixed(3)} – ${pano.stop.toFixed(3)} MHz · click a signal to return`;
   $('empty').hidden = true;
   const finite = Array.from(stitched.spectrum).filter(Number.isFinite);
   $('peak').textContent = finite.length
@@ -2511,7 +2542,10 @@ function syncSweepUi() {
   if ($('sweepSnapshots')) $('sweepSnapshots').value = String(pano.snapshots);
   if ($('sweepCombine')) $('sweepCombine').value = pano.combine;
   if ($('sweepSettle')) $('sweepSettle').value = String(pano.settleMs);
-  if ($('sweepGain')) syncNumberPair($('sweepGain'), $('sweepGainNum'));
+  if ($('sweepGain')) {
+    $('sweepGain').value = String(clamp(pano.gain, radio.gainMin, radio.gainMax));
+    syncNumberPair($('sweepGain'), $('sweepGainNum'));
+  }
   if ($('sweepGainValue')) $('sweepGainValue').textContent = String(clamp(pano.gain, radio.gainMin, radio.gainMax));
   updateSweepEstimate();
 }
